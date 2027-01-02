@@ -68,6 +68,8 @@ impl Brain {
             "provider": "home_assistant",
             "model": if self.ai.entity().is_empty() { "ai_task" } else { self.ai.entity() },
             "facts": m.count_facts(),
+            // The switch on the screen, as the brain has it.
+            "memory": self.memory_on(),
             "jobs": jobs::count_pending(m.db()),
             "tidy": tidy,
             "ha_token": self.ha.has_token(),
@@ -93,9 +95,13 @@ impl Brain {
     }
 
     /// `memory.context`: what the agent always knows, as the body publishes it in Home
-    /// Assistant.
+    /// Assistant. While the memory is off only that it is, which is nobody's fact.
     pub fn memory_context(&self) -> Value {
         let m = self.mem();
+        if !self.memory_on() {
+            let text = super::recall::MEMORY_OFF_CONTEXT;
+            return json!({"text": text, "shown": 0, "active": 0, "rev": m.facts_rev()});
+        }
         let (text, shown, active) = m
             .context(self.cfg.memory.context_chars())
             .unwrap_or_default();

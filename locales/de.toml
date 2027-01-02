@@ -241,6 +241,7 @@ memories_right = "Stimmt"
 memories_wrong = "Falsch"
 memories_empty = "Noch nichts: Sagen Sie \"Okay {name}, merk dir, dass…\""
 tile_memories = "{n} Einträge"
+tile_memories_one = "{n} Eintrag"
 tile_memories_confirm = "{n} zu bestätigen"
 
 delete_question = "Löschen?"
@@ -250,7 +251,7 @@ forget_text = "Was {name} über Sie weiß, die Notizen und frühere Gespräche w
 
 brain_off = "Das Gehirn von {name} ist nicht aktiv"
 brain_no_key = "Das Gehirn hat noch keinen API-Schlüssel"
-brain_status = "{facts} Einträge · Modell {model}"
+brain_status = "{facts} · Modell {model}"
 tidy_line = "Heute Nacht um {t} aufgeräumt"
 tile_settings = "Sprache, Bildschirm, Ton"
 tidy_none = "Noch nicht aufgeräumt"

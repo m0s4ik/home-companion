@@ -150,6 +150,8 @@ type Known = (i64, String, String, Option<i64>, Option<i64>);
 const TOMBSTONE_DAYS: i64 = 180;
 /// The room lock's key in `meta`: the area id; no row = off.
 const ROOM_LOCK: &str = "room_lock";
+/// The memory switched off on the device's screen, in `meta`; no row = on.
+const MEMORY_OFF: &str = "memory_off";
 
 /// What becomes of a fact stored before 0.3.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -255,6 +257,7 @@ impl Memory {
         let db = Connection::open(dir.join("brain.db"))?;
         db.execute_batch(SCHEMA)?;
         db.execute_batch(crate::jobs::SCHEMA)?;
+        crate::jobs::add_columns(&db)?;
         // Added after the first release: the last change of a fact.
         let has_updated: bool = db
             .prepare("SELECT 1 FROM pragma_table_info('facts') WHERE name = 'updated'")?
@@ -453,6 +456,14 @@ impl Memory {
 
     pub fn exchanges_of(&self, session: i64) -> rusqlite::Result<Vec<Exchange>> {
         self.recent(session, 200)
+    }
+
+    pub fn session_open(&self, session: i64) -> rusqlite::Result<bool> {
+        self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?1 AND closed = 0)",
+            params![session],
+            |r| r.get(0),
+        )
     }
 
     pub fn close_session(&self, session: i64, summary: &str) -> rusqlite::Result<()> {
@@ -855,6 +866,34 @@ impl Memory {
             Some(a) => self.set_meta(ROOM_LOCK, a),
             None => self.del_meta(ROOM_LOCK),
         }
+    }
+
+    /// The memory is on (the screen's switch). An error is an error, not "on".
+    pub fn is_on(&self) -> rusqlite::Result<bool> {
+        let off: Option<String> = self
+            .db
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                params![MEMORY_OFF],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(off.is_none())
+    }
+
+    /// The switch kept. What the agent always knows is another thing from now on: a new `rev`. Off,
+    /// the open conversations are closed with no summary, and what was to be remembered of them goes.
+    pub fn set_on(&self, on: bool) -> rusqlite::Result<()> {
+        if on {
+            self.del_meta(MEMORY_OFF)?;
+        } else {
+            self.set_meta(MEMORY_OFF, "1")?;
+            self.db.execute_batch(
+                "UPDATE sessions SET closed = 1, summary = '' WHERE closed = 0;
+                 DELETE FROM meta WHERE key GLOB 'explicit_*';",
+            )?;
+        }
+        self.bump_rev()
     }
 
     pub fn set_meta(&self, key: &str, value: &str) -> rusqlite::Result<()> {

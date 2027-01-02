@@ -196,7 +196,10 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_radio_offered(&self, radio: bool, sounds: bool, line: &str);
     /// The Stations page: its chips, its list.
     fn set_stations(&self, p: &radio_view::StationsPage);
-    /// A short line over the Stations page ("" none).
+    /// The news: their source ("" to choose), the News page's rows, whether they are on and the
+    /// line that says what goes on.
+    fn set_news(&self, source: &str, rows: &[radio_view::NewsRow], on: bool, line: &str);
+    /// A short line over the Stations and the News page ("" none).
     fn set_radio_notice(&self, line: &str);
     fn set_timers_at_end(&self, end: bool);
     /// Settings → Advanced → Suspend, the row: only where the body may suspend the device (suspend.rs).
@@ -481,6 +484,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn get_listen_step(&self) -> i32;
     fn on_listen_step_changed(&self, f: impl Fn(i32) + 'static);
     /// Settings → Language and voice → Conversation mode (he listens again after every spoken answer).
+    fn set_memory_on(&self, on: bool);
+    fn on_memory_toggled(&self, f: impl Fn(bool) + 'static);
     fn set_conversation_mode(&self, on: bool);
     fn get_conversation_mode(&self) -> bool;
     fn on_conversation_mode_changed(&self, f: impl Fn(bool) + 'static);
@@ -533,6 +538,19 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_widget_tiles(&self, tiles: &[board::draw::TileDraw]);
     /// A tile touched: "page" or "widget", its index in its canvas.
     fn on_board_tapped(&self, f: impl Fn(String, i32) + 'static);
+    /// A tile held (the same names): its controls.
+    fn on_board_held(&self, f: impl Fn(String, i32) + 'static);
+    /// The controls of a tile's device in the dialog "tile": its icon's path data, name and
+    /// state, and the controls with their icons' path data.
+    fn set_sheet(
+        &self,
+        icon: &str,
+        name: &str,
+        status: &str,
+        controls: &[(board::controls::Control, String)],
+    );
+    /// A control touched: its id, its value, whether the finger lifted.
+    fn on_sheet_act(&self, f: impl Fn(String, i32, bool) + 'static);
     /// A level dragged: where, its index, the value 0-100, the finger lifted.
     fn on_board_level(&self, f: impl Fn(String, i32, i32, bool) + 'static);
     /// A swipe across the board's page: +1 the next, -1 the previous.

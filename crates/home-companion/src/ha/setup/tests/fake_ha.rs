@@ -59,6 +59,12 @@ pub(super) struct FakeHa {
     /// Home Assistant tells what an MCP server said of itself (2026.11): the servers' names
     /// and one of their tools, by url. None: it does not.
     pub(super) servers: Option<HashMap<&'static str, (&'static str, &'static str)>>,
+    /// An AI that lost an agent loads again, and its others' settings cannot be opened meanwhile.
+    pub(super) loads_slowly: bool,
+    /// The AIs that are loading again.
+    pub(super) loading: Vec<String>,
+    /// An agent's settings are refused when they are sent.
+    pub(super) refuses: bool,
 }
 
 impl FakeHa {
@@ -553,6 +559,9 @@ impl Api for FakeHa {
                 if !self.has_sub(ai, &sub) {
                     return Err(format!("{t}: not_found Config subentry not found"));
                 }
+                if self.loads_slowly {
+                    self.loading.push(ai.into());
+                }
                 self.subs
                     .entry(ai.into())
                     .or_default()
@@ -709,12 +718,18 @@ impl Api for FakeHa {
                     if sub.is_some() && !self.has_sub(&ai, &body["subentry_id"]) {
                         return Err(format!("{method} {path}: HTTP 404 no such subentry"));
                     }
+                    if self.loading.contains(&ai) {
+                        return Ok((200, json!({"type": "abort", "reason": "entry_not_loaded"})));
+                    }
                     let id = self.id();
                     let form = self.agent_form(&ai, sub.as_deref());
                     self.flows.insert(id.clone(), (ai, sub));
                     json!({"type": "form", "flow_id": id, "data_schema": form})
                 }
                 ("POST", ["subentries", "flow", id]) => {
+                    if self.refuses {
+                        return Err(format!("{method} {path}: HTTP 500"));
+                    }
                     let sent = body["llm_hass_api"].as_array().into_iter().flatten();
                     if let Some(a) = sent.filter_map(Value::as_str).find(|a| self.is_away(a)) {
                         return Err(format!("HTTP 400 not an option: {a}"));

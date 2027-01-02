@@ -33,9 +33,32 @@ use crate::safety::sanitize;
 pub const EVENT: &str = "home_companion_intercom";
 /// The signals' kinds (docs/automations.md says what each means).
 pub const KINDS: &[&str] = &[
-    "message", "ring", "ringing", "accept", "decline", "busy", "talk", "pass", "hangup", "missed",
-    "queued", "played",
+    "message",
+    "ring",
+    "ringing",
+    "accept",
+    "decline",
+    "busy",
+    "talk",
+    "pass",
+    "hangup",
+    "missed",
+    "queued",
+    "played",
+    // A timer for another room, and what rings there.
+    "timer",
+    "timer_set",
+    "timer_cancel",
+    "kept",
+    "rings",
+    "ring_over",
+    "stop",
+    "remind",
+    "remind_shown",
+    "remind_what",
 ];
+/// How long the brain waits for the body's `timer.result`: the other room has 5 s to take it.
+pub const TIMER_WAIT: Duration = Duration::from_secs(6);
 /// How long the brain waits for the body's `intercom.result`.
 pub const WAIT: Duration = Duration::from_secs(5);
 /// Home Assistant plays one announcement at a time on a satellite and refuses the others: a
@@ -79,10 +102,31 @@ impl Satellite {
 #[derive(Debug, Clone, Default)]
 pub struct Satellites {
     pub all: Vec<Satellite>,
+    /// Those that are not there now (a device turned off).
+    pub off: Vec<Satellite>,
     pub own: String,
     /// Home Assistant has `own` (reachable or not): only then can this device be told from the
     /// others. Not before the body said which one it is, nor after it was removed or renamed.
     pub own_there: bool,
+}
+
+/// Where a timer asked for a room goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    /// This device's own room.
+    Here,
+    There(Vec<Satellite>),
+    /// A room whose satellites are turned off.
+    Off(Vec<Satellite>),
+    /// A room without a satellite of its own.
+    Nowhere,
+}
+
+/// Why no satellite was found: what to say of it.
+enum Missing {
+    /// The name does not tell which.
+    Which(String),
+    Nobody(String),
 }
 
 pub(crate) use reflex::text::words;
@@ -159,16 +203,13 @@ impl Satellites {
                 .filter(|s| !s.is_empty())
         };
         let entries = registry.get("entities").cloned().unwrap_or(Value::Null);
-        let all = states
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|s| {
+        // Not there (a device turned off): nothing can be said on it.
+        let off = |s: &&Value| s.get("state").and_then(Value::as_str) == Some("unavailable");
+        let (off, on): (Vec<&Value>, Vec<&Value>) =
+            states.as_array().into_iter().flatten().partition(off);
+        let satellites = |states: Vec<&Value>| -> Vec<Satellite> {
+            let of = |s: &Value| {
                 let entity = text(s, "entity_id").filter(|e| e.starts_with("assist_satellite."))?;
-                // Not there (a device turned off): nothing can be said on it.
-                if s.get("state").and_then(Value::as_str) == Some("unavailable") {
-                    return None;
-                }
                 let name = s
                     .get("attributes")
                     .and_then(|a| text(a, "friendly_name"))
@@ -197,10 +238,12 @@ impl Satellites {
                         .map(String::from)
                         .collect(),
                 })
-            })
-            .collect();
+            };
+            states.into_iter().filter_map(of).collect()
+        };
         Satellites {
-            all,
+            all: satellites(on),
+            off: satellites(off),
             own: own.to_string(),
             own_there: states
                 .as_array()
@@ -227,6 +270,12 @@ impl Satellites {
             ));
         }
         Ok(self.others().into_iter().cloned().collect())
+    }
+
+    /// The only one of the house, those turned off included: no other room can take anything.
+    pub fn alone(&self) -> bool {
+        let mut all = self.all.iter().chain(&self.off);
+        self.own_there && all.all(|s| s.entity == self.own)
     }
 
     pub fn own(&self) -> Option<&Satellite> {
@@ -273,13 +322,25 @@ impl Satellites {
         spoken: &str,
         names: &BTreeMap<String, Vec<String>>,
     ) -> Result<Vec<Satellite>, String> {
+        self.seek(spoken, names)
+            .map_err(|(Missing::Which(e) | Missing::Nobody(e))| e)
+    }
+
+    fn seek(
+        &self,
+        spoken: &str,
+        names: &BTreeMap<String, Vec<String>>,
+    ) -> Result<Vec<Satellite>, Missing> {
         let spoken = sanitize(spoken.trim(), 80);
         if let Some(s) = self.all.iter().find(|s| s.entity == spoken) {
             return Ok(vec![s.clone()]);
         }
         let asked = room_words(&spoken);
         if asked.is_empty() {
-            return Err(format!("which room? Rooms: {}", self.rooms()));
+            return Err(Missing::Which(format!(
+                "which room? Rooms: {}",
+                self.rooms()
+            )));
         }
         // 0 the same words, 1 the same letters, 2 every word asked is in the name.
         let rank = |name: &str| -> Option<u8> {
@@ -323,18 +384,53 @@ impl Satellites {
                 let rooms: std::collections::BTreeSet<&str> =
                     hit.iter().map(|s| s.room()).collect();
                 if b >= 2 && rooms.len() > 1 {
-                    return Err(format!(
+                    return Err(Missing::Which(format!(
                         "{spoken:?} may be {}: ask which",
                         rooms.into_iter().collect::<Vec<_>>().join(" or ")
-                    ));
+                    )));
                 }
                 Ok(hit)
             }
-            None if everyone(&spoken) => self.everyone_else(),
-            None => Err(format!(
+            None if everyone(&spoken) => self.everyone_else().map_err(Missing::Which),
+            None => Err(Missing::Nobody(format!(
                 "no voice satellite in {spoken:?}. Rooms with one: {}",
                 self.rooms()
-            )),
+            ))),
+        }
+    }
+
+    /// Where a timer for this spoken room goes: one room, this one too.
+    pub fn place(
+        &self,
+        spoken: &str,
+        names: &BTreeMap<String, Vec<String>>,
+    ) -> Result<Place, String> {
+        let hit = match self.seek(spoken, names) {
+            Ok(hit) => hit,
+            Err(missing) => {
+                let off = Satellites {
+                    all: self.off.clone(),
+                    ..Default::default()
+                };
+                let hit = off.find(spoken, names).unwrap_or_default();
+                return match hit.first() {
+                    Some(s) if s.entity == self.own => Ok(Place::Here),
+                    Some(_) if !everyone(spoken) => Ok(Place::Off(hit)),
+                    _ => match missing {
+                        Missing::Which(e) => Err(e),
+                        Missing::Nobody(_) => Ok(Place::Nowhere),
+                    },
+                };
+            }
+        };
+        let own = self.own().map(Satellite::room);
+        let here = |s: &Satellite| s.entity == self.own || own == Some(s.room());
+        let rooms: std::collections::BTreeSet<&str> = hit.iter().map(|s| s.room()).collect();
+        match rooms.len() {
+            0 => Ok(Place::Nowhere),
+            1 if hit.iter().any(here) => Ok(Place::Here),
+            1 => Ok(Place::There(hit)),
+            _ => Err("a timer is for one room: ask which".into()),
         }
     }
 
@@ -656,6 +752,34 @@ mod tests {
     }
 
     #[test]
+    fn a_timer_is_for_one_room() {
+        let place = |spoken: &str| house().place(spoken, &BTreeMap::new());
+        let there = |r: Result<Place, String>| match r {
+            Ok(Place::There(s)) => s.into_iter().map(|s| s.entity).collect::<Vec<_>>(),
+            r => panic!("{r:?}"),
+        };
+        assert_eq!(there(place("nello studio")), ["assist_satellite.a"]);
+        assert_eq!(place("the living room"), Ok(Place::Here));
+        assert!(matches!(place("old"), Ok(Place::Off(s)) if s[0].room() == "Old"));
+        assert!(place("camera").unwrap_err().contains("ask which"));
+        assert!(place("everywhere").unwrap_err().contains("ask which"));
+        assert_eq!(place("garage"), Ok(Place::Nowhere));
+        let mut alone = house();
+        assert!(!alone.alone());
+        alone.all.retain(|s| s.entity == alone.own);
+        assert!(!alone.alone(), "one that is off may come back");
+        alone.off.clear();
+        assert!(alone.alone());
+        for (spoken, place) in [
+            ("everywhere", Place::Nowhere),
+            ("kitchen", Place::Nowhere),
+            ("the living room", Place::Here),
+        ] {
+            assert_eq!(alone.place(spoken, &BTreeMap::new()), Ok(place), "{spoken}");
+        }
+    }
+
+    #[test]
     fn the_whole_house_is_everyone_else() {
         for w in [
             "casa",
@@ -684,6 +808,7 @@ mod tests {
             all: vec![h.all[1].clone()],
             own: h.own.clone(),
             own_there: true,
+            ..Default::default()
         };
         assert!(
             alone

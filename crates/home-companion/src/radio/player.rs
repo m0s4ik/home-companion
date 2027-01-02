@@ -51,6 +51,12 @@ pub struct Opts {
     pub played_resets: Duration,
     /// An attempt that does not play within this long (heads, playlists, probe) is lost.
     pub connect_deadline: Duration,
+    /// It plays once (a news bulletin): any end after its sound began is its end, and only
+    /// what never sounded is tried again.
+    pub once: bool,
+    /// Only https, redirects included, and never an address of the home network
+    /// ([`playlist::outside`]).
+    pub secure: bool,
 }
 
 impl Default for Opts {
@@ -67,6 +73,8 @@ impl Default for Opts {
             stall_s: 15,
             played_resets: Duration::from_secs(60),
             connect_deadline: Duration::from_secs(30),
+            once: false,
+            secure: false,
         }
     }
 }
@@ -84,7 +92,9 @@ pub enum Report {
 }
 
 /// curl's arguments for a stream: fixed options, the URL last after `--url` and only there.
-pub fn stream_args(ua: &str, url: &str, stall_s: u32) -> Vec<String> {
+/// `secure`: https alone, the redirects too.
+pub fn stream_args(ua: &str, url: &str, stall_s: u32, secure: bool) -> Vec<String> {
+    let protocols = if secure { "=https" } else { "=http,https" };
     let mut a: Vec<String> = [
         "-q",
         "-sS",
@@ -95,9 +105,9 @@ pub fn stream_args(ua: &str, url: &str, stall_s: u32) -> Vec<String> {
         "--max-redirs",
         "5",
         "--proto",
-        "=http,https",
+        protocols,
         "--proto-redir",
-        "=http,https",
+        protocols,
         "--connect-timeout",
         "10",
         "--speed-limit",
@@ -195,6 +205,8 @@ pub(crate) struct Shared {
     gain: AtomicU32,
     /// The packets that went to the speaker and were not silence.
     sounds: AtomicU32,
+    /// Something went to the speaker, in this attempt or in one before.
+    began: AtomicBool,
 }
 
 /// A packet whose loudest sample is under this is silence (-54 dB: no programme stays there).
@@ -239,6 +251,7 @@ impl Session {
             stream: Mutex::new(None),
             gain: AtomicU32::new(gain.to_bits()),
             sounds: AtomicU32::new(0),
+            began: AtomicBool::new(false),
         });
         let s = shared.clone();
         let report: Arc<dyn Fn(Report) + Send + Sync> = Arc::new(report);
@@ -346,6 +359,19 @@ fn run(
         if let Some(s) = lock(&shared.stream).take() {
             s.finish();
         }
+        // What plays once is over when its sound is, however it ended: again, it would start
+        // from its beginning.
+        let end = match end {
+            End::Lost(why, _) if opts.once && shared.began.load(Ordering::Relaxed) => {
+                log::info!(event = "radio_cut", reason = why.as_str(); "radio: {} ended ({why})", playlist::for_log(url));
+                End::Finished
+            }
+            End::Fatal(f) if opts.once && shared.began.load(Ordering::Relaxed) => {
+                log::info!(event = "radio_cut", reason = format!("{f:?}").as_str(); "radio: {} ended: {f:?}", playlist::for_log(url));
+                End::Finished
+            }
+            end => end,
+        };
         match end {
             End::Stopped => return,
             End::Finished => {
@@ -386,12 +412,17 @@ fn run(
 fn spawn(shared: &Shared, opts: &Opts, url: &str) -> Result<ChildStdout, End> {
     let path = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
     let mut c = Command::new(&opts.program);
-    c.args(stream_args(&opts.user_agent, url, opts.stall_s))
-        .env_clear()
-        .env("PATH", path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+    c.args(stream_args(
+        &opts.user_agent,
+        url,
+        opts.stall_s,
+        opts.secure,
+    ))
+    .env_clear()
+    .env("PATH", path)
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null());
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt;
@@ -472,7 +503,7 @@ fn connect(
     depth: u8,
     until: Instant,
 ) -> End {
-    if !playlist::http_url(url) {
+    if !playlist::http_url(url) || (opts.secure && !playlist::outside(url)) {
         return End::Fatal(Failure::BadAddress);
     }
     let mut out = match spawn(shared, opts, url) {
@@ -540,7 +571,7 @@ fn connect(
             if !head.name.is_empty() {
                 report(Report::Name(head.name.clone()));
             }
-            let source = Source::new(
+            let mut source = Source::new(
                 Box::new(out),
                 fd,
                 rest,
@@ -549,6 +580,7 @@ fn connect(
                 until,
                 report.clone(),
             );
+            source.whole = opts.once;
             let file = head.length.is_some();
             decode(
                 shared,
@@ -583,6 +615,110 @@ struct Source {
     sounding: Arc<AtomicBool>,
     /// The pipe ended (curl's stdout closed).
     eof: Arc<AtomicBool>,
+    /// What plays once is taken from the server at its speed, not at the sound's ([`Ahead`]),
+    /// from the first sound on.
+    whole: bool,
+}
+
+/// At most this much of a bulletin waits in memory (13 minutes at 160 kbit/s); the rest of a
+/// longer one is read as the sound makes room, and a server may close before.
+const AHEAD_MAX: usize = 16 << 20;
+const AHEAD_BLOCK: usize = 16 * 1024;
+
+#[derive(Default)]
+struct Waiting {
+    blocks: std::collections::VecDeque<Vec<u8>>,
+    bytes: usize,
+    /// The pipe ended.
+    ended: bool,
+    /// Nobody reads any more.
+    left: bool,
+}
+
+/// A pipe read as fast as it comes, by a thread of its own, and given at the reader's speed: a
+/// server may close a connection that takes minutes for a file of a few megabytes, and the
+/// bulletin would end in the middle. The thread ends with the pipe (curl killed) or the reader.
+struct Ahead {
+    shared: Arc<(Mutex<Waiting>, std::sync::Condvar)>,
+    block: Vec<u8>,
+    pos: usize,
+}
+
+impl Ahead {
+    fn new(mut pipe: Box<dyn Read + Send + Sync>, max: usize) -> std::io::Result<Ahead> {
+        let shared = Arc::new((Mutex::new(Waiting::default()), std::sync::Condvar::new()));
+        let theirs = shared.clone();
+        std::thread::Builder::new()
+            .name("radio-ahead".into())
+            .spawn(move || {
+                let (waiting, changed) = &*theirs;
+                let mut buf = vec![0; AHEAD_BLOCK];
+                loop {
+                    let n = pipe.read(&mut buf).unwrap_or(0);
+                    let mut w = lock(waiting);
+                    if n == 0 {
+                        w.ended = true;
+                        changed.notify_all();
+                        return;
+                    }
+                    w.bytes += n;
+                    // The network's pieces may be small: together, so that what waits is what
+                    // is counted.
+                    match w.blocks.back_mut() {
+                        Some(b) if b.len() + n <= AHEAD_BLOCK => b.extend_from_slice(&buf[..n]),
+                        _ => {
+                            let mut b = Vec::with_capacity(AHEAD_BLOCK);
+                            b.extend_from_slice(&buf[..n]);
+                            w.blocks.push_back(b);
+                        }
+                    }
+                    changed.notify_all();
+                    while w.bytes >= max && !w.left {
+                        w = changed.wait(w).unwrap_or_else(|e| e.into_inner());
+                    }
+                    if w.left {
+                        return;
+                    }
+                }
+            })?;
+        Ok(Ahead {
+            shared,
+            block: Vec::new(),
+            pos: 0,
+        })
+    }
+}
+
+impl Read for Ahead {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if self.pos == self.block.len() {
+            let (waiting, changed) = &*self.shared;
+            let mut w = lock(waiting);
+            self.block = loop {
+                if let Some(b) = w.blocks.pop_front() {
+                    break b;
+                }
+                if w.ended {
+                    return Ok(0);
+                }
+                w = changed.wait(w).unwrap_or_else(|e| e.into_inner());
+            };
+            self.pos = 0;
+            w.bytes -= self.block.len();
+            changed.notify_all();
+        }
+        let n = out.len().min(self.block.len() - self.pos);
+        out[..n].copy_from_slice(&self.block[self.pos..self.pos + n]);
+        self.pos += n;
+        Ok(n)
+    }
+}
+
+impl Drop for Ahead {
+    fn drop(&mut self) {
+        lock(&self.shared.0).left = true;
+        self.shared.1.notify_all();
+    }
 }
 
 impl Source {
@@ -610,6 +746,7 @@ impl Source {
             until,
             sounding: Arc::new(AtomicBool::new(false)),
             eof: Arc::new(AtomicBool::new(false)),
+            whole: false,
         };
         s.absorb(&first);
         s
@@ -643,6 +780,11 @@ impl Read for Source {
                     self.pos = 0;
                 }
                 return Ok(n);
+            }
+            if self.whole && self.sounding.load(Ordering::Relaxed) {
+                self.whole = false;
+                let pipe = std::mem::replace(&mut self.pipe, Box::new(std::io::empty()));
+                self.pipe = Box::new(Ahead::new(pipe, AHEAD_MAX)?);
             }
             let read = if self.sounding.load(Ordering::Relaxed) {
                 self.pipe.read(&mut self.raw)
@@ -833,6 +975,7 @@ fn decode(
             if playing_since.is_none() {
                 playing_since = Some(Instant::now());
                 sounding.store(true, Ordering::Relaxed);
+                shared.began.store(true, Ordering::Relaxed);
                 report(Report::State(PlayState::Playing));
             }
         }

@@ -387,6 +387,41 @@ impl Settings {
         self.save_logged("keep_conversations", keep.into());
     }
 
+    /// Settings → Language and voice → Memory: the brain learns and remembers (`memory` of its
+    /// `ha.token`); on by default. Off, what it knows stays stored.
+    pub fn memory(&self) -> bool {
+        self.flag("memory").unwrap_or(true)
+    }
+
+    pub fn save_memory(&self, on: bool) {
+        self.save_logged("memory", on.into());
+        crate::brain_link::TOKEN_NOW.ring();
+    }
+
+    /// What the brain is told of the memory and of who answers: the memory's switch, and whether the
+    /// device's own agent does. None: the file is there and cannot be read, so it is not known (a
+    /// memory switched off is not switched on by a broken file).
+    pub fn for_the_brain(&self) -> (Option<bool>, Option<bool>) {
+        let t = match std::fs::read_to_string(&self.path) {
+            Ok(text) => match toml::from_str::<toml::Table>(&text) {
+                Ok(t) => t,
+                Err(e) => {
+                    log::warn!("{}: {e}", self.path.display());
+                    return (None, None);
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Some(true), Some(true)),
+            Err(e) => {
+                log::warn!("{}: {e}", self.path.display());
+                return (None, None);
+            }
+        };
+        let memory = t.get("memory").map_or(Some(true), toml::Value::as_bool);
+        let pipeline = t.get("assistant").and_then(|a| a.get("pipeline"));
+        let own = pipeline.is_none_or(|p| p.as_str().is_some_and(str::is_empty));
+        (memory, Some(own))
+    }
+
     /// Settings → Screen → "Home compatta": the clock higher and four cards; off by default.
     pub fn home_compact(&self) -> bool {
         self.flag("home_compact").unwrap_or(false)
@@ -557,6 +592,36 @@ impl Settings {
         }
     }
 
+    /// Where the news come from (`[news] source`, and the feed's own name for an address typed by
+    /// hand); None: not chosen, or nothing this body knows.
+    pub fn news_source(&self) -> Option<crate::radio::news::Source> {
+        let t = self.table()?;
+        let t = t.get("news")?.as_table()?;
+        let s = |k: &str| t.get(k).and_then(|v| v.as_str()).unwrap_or("");
+        crate::radio::news::Source::of(s("source"), s("name"))
+    }
+
+    /// Writes it; false when the file could not be written.
+    pub fn save_news_source(&self, source: &crate::radio::news::Source) -> bool {
+        let r = self.update(|table| {
+            let mut t = table
+                .get("news")
+                .and_then(|n| n.as_table().cloned())
+                .unwrap_or_default();
+            t.insert("source".into(), source.key.clone().into());
+            if source.is_built_in() {
+                t.remove("name");
+            } else {
+                t.insert("name".into(), source.name.clone().into());
+            }
+            table.insert("news".into(), t.into());
+        });
+        if let Err(e) = &r {
+            log::warn!("{}: {e}", self.path.display());
+        }
+        r.is_ok()
+    }
+
     fn radio_table(&self) -> toml::Table {
         self.table()
             .and_then(|t| t.get("radio")?.as_table().cloned())
@@ -703,8 +768,8 @@ impl Settings {
     }
 
     /// Home Assistant page → the AI, the speech-to-text, the voice engine and its voice chosen on
-    /// the screen (`[assistant] ai = <config entry>, stt = "stt.…", tts = "tts.…", voice = "<id>"`);
-    /// empty = not chosen.
+    /// the screen (`[assistant] ai = <config entry>, stt = "stt.…", tts = "tts.…", voice = "<id>"`)
+    /// and the assistant that answers (`pipeline = "<id>"`); empty = not chosen.
     pub fn assistant(&self) -> crate::ha::setup::Choice {
         let t = self
             .table()
@@ -716,7 +781,19 @@ impl Settings {
             stt: get("stt"),
             tts: get("tts"),
             voice: get("voice"),
+            assistant: get("pipeline"),
             ..Default::default()
+        }
+    }
+
+    /// Home Assistant is not linked any more: another one's assistants are not this one's.
+    pub fn forget_assistant(&self) {
+        let c = self.assistant();
+        if !c.assistant.is_empty() {
+            self.save_assistant(&crate::ha::setup::Choice {
+                assistant: String::new(),
+                ..c
+            });
         }
     }
 
@@ -727,12 +804,15 @@ impl Settings {
             ("stt", &c.stt),
             ("tts", &c.tts),
             ("voice", &c.voice),
+            ("pipeline", &c.assistant),
         ] {
             if !v.is_empty() {
                 t.insert(k.into(), v.as_str().into());
             }
         }
         self.save_logged("assistant", t.into());
+        // Who answers decides what the brain does by itself.
+        crate::brain_link::TOKEN_NOW.ring();
     }
 
     /// "Più tardi" on the setup page: it does not come back by itself at start.

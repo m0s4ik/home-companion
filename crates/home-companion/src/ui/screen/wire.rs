@@ -28,6 +28,7 @@ impl<S: Screen> Ui<S> {
         self.screen.on_page_changed(move |page| {
             if let Some(ui) = ui.upgrade() {
                 ui.desk.borrow_mut().touched = Some(Instant::now());
+                ui.sheet_page(&page);
                 ui.on_page(&page);
             }
         });
@@ -108,7 +109,7 @@ impl<S: Screen> Ui<S> {
         }
         self.page_motion();
         self.recipe_page_is(page);
-        if matches!(page, "radio" | "stations") && !self.opts.radio
+        if matches!(page, "radio" | "stations" | "news") && !self.opts.radio
             || page == "sounds" && !self.opts.sounds
         {
             // The radio (or the sounds) off on this device: its pages are never shown.
@@ -137,6 +138,12 @@ impl<S: Screen> Ui<S> {
             self.board_intro();
         } else if page == "home" {
             self.board_seen_again();
+        }
+        if page == "altro" {
+            // How many memories there are now: one may have been said since.
+            if let Some(b) = &self.brain {
+                b.ask("status");
+            }
         }
         if page == "poses" {
             self.poses_refresh();
@@ -203,7 +210,7 @@ impl<S: Screen> Ui<S> {
                 self.refresh_notes(); // a tab's name
                 self.refresh_agenda();
             }
-            "radio" => self.refresh_radio(),
+            "radio" | "news" => self.refresh_radio(),
             "stations" => self.radio_stations_opened(),
             "sounds" => self.refresh_sounds(),
             room_lock_ui::PAGE => self.room_lock_opened(),

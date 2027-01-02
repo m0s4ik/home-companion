@@ -15,6 +15,7 @@ impl Brain {
         let mut v: Vec<ToolSpec> = tools()
             .into_iter()
             .filter(|t| !matches!(t.name, "home_assist" | "home_state" | "web_search"))
+            .filter(|t| !self.memory_forbids(t.name))
             .filter(|t| {
                 lists
                     || !matches!(
@@ -29,10 +30,11 @@ impl Brain {
                           di 10 minuti', 'tra 5 minuti', 'per un quarto d'ora'. It only rings: 'spegni la \
                           luce tra 5 minuti' is home_later. It rings on the device \
                           and shows with the other timers, by its name when it has one ('timer di 5 \
-                          minuti per la pasta' → name 'pasta'). For a clock time or a date use schedule.",
+                          minuti per la pasta' → name 'pasta'). With room it runs and rings in that room instead. For a clock time or a date use schedule.",
             parameters: obj(
                 json!({"seconds": {"type": "integer", "description": "the duration in seconds, 1 to 86400"},
-                       "name": {"type": "string", "description": "what the timer is for, a word or two as the user said it ('pasta', 'uova'); omit when not said"}}),
+                       "name": {"type": "string", "description": "what the timer is for, a word or two as the user said it ('pasta', 'uova'); omit when not said"},
+                       "room": {"type": "string", "description": "the room to ring in, only when the user names another room ('un timer di 10 minuti in cucina' → 'cucina'); omit otherwise. When the answer says it is on this device instead, tell the user"}}),
                 &["seconds"],
             ),
         });
@@ -194,15 +196,16 @@ impl Brain {
             description: "The device's internet radio. action play: a station by name ('metti Radio \
                           Example', 'play Jazz Example'): the user's favourite stations first, then \
                           the public station directory (not added to the favourites); without a name \
-                          ('metti la radio', 'turn on the radio') the one heard last. action stop: \
-                          the radio off. action status: what is playing and the favourites, to \
+                          ('metti la radio', 'turn on the radio') the one heard last. action news: the latest \
+                          news bulletin, spoken by a newsroom, for the news in general ('che notizie ci sono?', \
+                          'the headlines'), not for a question about a subject in the news. action stop: the radio (the news too) off. action status: what is playing and the favourites, to \
                           answer 'cosa sta suonando?'. action timer: whatever music plays goes off in \
-                          minutes ('spegni la radio fra 45 minuti'), 0 = it stays on. Only when the user asked for the radio or a \
-                          station; never home_control or media players for this. Say the result in \
+                          minutes ('spegni la radio fra 45 minuti'), 0 = it stays on. Only when the user asked for the radio, a \
+                          station or the news; never home_control or media players for this. Say the result in \
                           a few words.",
             parameters: obj(
                 json!({
-                    "action": {"type": "string", "enum": ["play", "stop", "status", "timer"]},
+                    "action": {"type": "string", "enum": ["play", "news", "stop", "status", "timer"]},
                     "minutes": {"type": "integer", "minimum": 0, "maximum": crate::radio::MAX_TIMER_MINUTES, "description": "with timer"},
                     "name": {"type": "string", "description": "the station's name as the user said it; omit for the last one heard"}
                 }),
@@ -331,6 +334,9 @@ impl Brain {
 
     /// One MCP tool call: (result, is an error).
     pub fn mcp_call(&self, name: &str, args: &Value) -> (Value, bool) {
+        if self.memory_forbids(name) {
+            return (json!({"error": recall::MEMORY_OFF}), true);
+        }
         let Some(spec) = self.mcp_tools().into_iter().find(|t| t.name == name) else {
             return (json!({"error": format!("unknown tool {name}")}), true);
         };
@@ -340,10 +346,14 @@ impl Brain {
         {
             t.tools.push(spec.name);
         }
-        let session = self
-            .mem()
-            .session(self.cfg.memory.session_gap_minutes as i64 * 60, now())
-            .unwrap_or(0);
+        // No conversation is opened for a memory that is off.
+        let session = if self.memory_on() {
+            self.mem()
+                .session(self.cfg.memory.session_gap_minutes as i64 * 60, now())
+                .unwrap_or(0)
+        } else {
+            0
+        };
         let call = ToolCall {
             id: String::new(),
             name: name.to_string(),

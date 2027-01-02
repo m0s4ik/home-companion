@@ -971,6 +971,7 @@ impl<S: Screen> Ui<S> {
         self.feed_light();
         let now = Instant::now();
         self.board_home_tick(now);
+        self.sheet_tick(now);
         let (gone, late) = {
             let cards = &mut self.desk.borrow_mut().ha_cards;
             (cards.expire(now), cards.give_up(now))
@@ -1017,7 +1018,7 @@ impl<S: Screen> Ui<S> {
         let touched = self.desk.borrow().touched;
         let music_on = self.desk.borrow().music.is_some();
         if page != "home"
-            && !(matches!(page.as_str(), "music" | "radio" | "stations") && music_on)
+            && !(matches!(page.as_str(), "music" | "radio" | "stations" | "news") && music_on)
             && page != "setup"
             && page != "welcome"
             && page != "find-ha"

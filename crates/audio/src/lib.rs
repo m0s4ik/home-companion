@@ -23,6 +23,7 @@ mod backend;
 mod capture;
 mod clock;
 pub mod cues;
+pub mod echo;
 pub mod meter;
 mod mixer;
 mod player;
@@ -155,6 +156,8 @@ pub struct AudioConfig {
     pub idle_close: Duration,
     /// WebRTC AGC2 (features `webrtc` / `webrtc-system`); `Error::Feature` without them.
     pub agc: bool,
+    /// Also give each capture frame without the device's own sound ([`CaptureFrame::clean`]).
+    pub echo_filter: bool,
     /// Try SCHED_FIFO 10 on the playback thread; a refusal is logged, not fatal.
     pub realtime: bool,
     /// Software gain on the mix, 0.0..=1.0 (1.0 = 0 dB).
@@ -178,6 +181,7 @@ impl Default for AudioConfig {
             keep_open: true,
             idle_close: Duration::from_secs(30),
             agc: false,
+            echo_filter: false,
             realtime: true,
             volume: 0.8,
             recorder: None,
@@ -222,6 +226,29 @@ pub struct CaptureFrame {
     /// Frame counter since start.
     pub index: u64,
     pub level: Level,
+    /// The same without what the device itself was playing (`AudioConfig::echo_filter`, src/echo.rs);
+    /// None when that is off or nothing plays.
+    pub clean: Option<Arc<[i16]>>,
+}
+
+impl CaptureFrame {
+    /// The frame as if the device had played nothing, where that is known.
+    pub fn without_echo(self) -> CaptureFrame {
+        match self.clean {
+            Some(samples) => CaptureFrame {
+                level: Level::of(&samples),
+                samples,
+                clean: None,
+                ..self
+            },
+            None => self,
+        }
+    }
+
+    /// What a wake word is looked for in.
+    pub fn for_wake(&self) -> &[i16] {
+        self.clean.as_deref().unwrap_or(&self.samples)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -288,6 +315,13 @@ impl Audio {
         let volume = cfg.volume.clamp(0.0, 1.0);
         let mixer = Arc::new(mixer::MixBus::new(output_rate, volume));
         let recorder = cfg.recorder.clone().map(Recorder::new);
+        let reference = cfg.echo_filter.then(|| Arc::new(echo::Reference::new()));
+        let echo = reference
+            .clone()
+            .and_then(|r| echo::EchoCanceller::new(mixer.clone(), r));
+        if cfg.echo_filter && echo.is_none() {
+            log::warn!("audio: no echo filter with an output at {output_rate} Hz");
+        }
         let capture = Arc::new(capture::CaptureShared::new(!opened.realtime));
 
         let mut threads = Vec::new();
@@ -298,6 +332,7 @@ impl Audio {
                 idle_close: cfg.idle_close,
                 realtime_prio: cfg.realtime,
                 realtime_pacing: opened.realtime,
+                reference: reference.filter(|_| echo.is_some()),
             };
             let (m, s, st, ev) = (mixer.clone(), stats.clone(), stop.clone(), events.clone());
             let be = opened.playback;
@@ -314,6 +349,7 @@ impl Audio {
             let ccfg = capture::CapThreadCfg {
                 pick: cfg.capture_channel,
                 agc,
+                echo,
             };
             let (c, s, st, ev, rec) = (
                 capture.clone(),
@@ -332,12 +368,13 @@ impl Audio {
             threads.push((h, done_rx));
         }
         log::info!(
-            "audio: started ({}), output {} Hz, capture {} ch -> {:?}, agc {}, keep_open {}",
+            "audio: started ({}), output {} Hz, capture {} ch -> {:?}, agc {}, echo filter {}, keep_open {}",
             opened.description,
             output_rate,
             cfg.capture_channels,
             cfg.capture_channel,
             cfg.agc,
+            cfg.echo_filter,
             cfg.keep_open
         );
         Ok(Audio {

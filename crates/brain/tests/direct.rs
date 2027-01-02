@@ -238,6 +238,10 @@ fn only_with_the_tools_a_turn_open_and_no_memory_of_it() {
         "in it too"
     );
     assert_eq!(h.hears("Accendi la luce portico").len(), 1);
+    // The memory off: what it knows has no say.
+    h.b.set_memory(false);
+    assert_eq!(h.hears("Accendi la luce prova").len(), 1);
+    h.b.set_memory(true);
 
     let (mut cfg, dir) = setup("direct-no-tools", &fake_ha(h.f.clone()));
     cfg.jobs.satellite_entity = "assist_satellite.here".into();
@@ -255,6 +259,30 @@ fn only_with_the_tools_a_turn_open_and_no_memory_of_it() {
     b.do_directly(2);
     assert_eq!(h.done().len(), 1);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// An assistant of the user's answers: the command is its own to do, or not.
+#[test]
+fn nothing_without_the_model_when_another_assistant_answers() {
+    let mut h = H::new("other");
+    let token = |own: Option<bool>| {
+        let mut r = json!({"cmd": "ha.token", "token": "t", "expires_at": u32::MAX});
+        if let Some(own) = own {
+            r["own_agent"] = json!(own);
+        }
+        r
+    };
+    let says = |h: &H, own| {
+        let (a, _) = brain::control::answer(&h.b, &token(own));
+        assert_eq!(a["ok"], true, "{a}");
+    };
+    says(&h, Some(false));
+    assert!(h.hears("Accendi la luce prova").is_empty());
+    // Not said: as it was.
+    says(&h, None);
+    assert!(h.hears("Accendi la luce prova").is_empty());
+    says(&h, Some(true));
+    assert_eq!(h.hears("Accendi la luce prova").len(), 1);
 }
 
 #[test]

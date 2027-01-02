@@ -292,6 +292,16 @@ pub enum UiCommand {
     AlarmMissed(String),
     /// This alarm's time passed while the device was off, or its clock was wrong: it did not ring.
     AlarmPassed(String),
+    /// A reminder of another room, due so many seconds ago; its OK goes back as
+    /// [`crate::intercom::Cmd::Reminded`] with the key.
+    FarReminder {
+        key: String,
+        room: String,
+        text: String,
+        ago: u64,
+    },
+    /// It is over.
+    FarReminderOver(String),
     /// (name, kind): what rings ("timer" or "alarm"), the first one on screen.
     Messages(Vec<(String, String)>),
     /// 72 bars, 0..1.
@@ -319,6 +329,8 @@ pub enum UiCommand {
     ReflexDone,
     /// "Stop" or "basta" over a due reminder: its OK.
     NoticeStop,
+    /// The reminder `id` of this device's brain was answered in another room.
+    ReminderOver(i64),
     /// The audio did not start (crate::audio_down; sent by main, not by the core): home says so.
     AudioDown,
     /// A conversation started or ended: Home Assistant is told (`home_companion_conversation`).

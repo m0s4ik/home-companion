@@ -921,6 +921,137 @@ fn the_intercom_finds_the_room_and_asks_the_body() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A timer for another room: the body is asked, and its answer is the tool's; one for this room, or
+/// for a device that is off, is this device's at once.
+#[test]
+fn a_timer_for_another_room_is_asked_of_the_body() {
+    use std::io::{BufReader, Write};
+    let f = Fake {
+        states: vec![
+            ("assist_satellite.kitchen", "Alfred"),
+            ("assist_satellite.hall", "Hall"),
+            ("assist_satellite.anna", "Camera Anna"),
+            ("assist_satellite.luca", "Camera Luca"),
+        ],
+        areas: vec![("assist_satellite.kitchen", "Cucina")],
+        ..Fake::default()
+    };
+    let (cfg, dir) = setup("far-timer", &fake_ha(f.clone()));
+    let b = Arc::new(Brain::new(cfg).unwrap());
+    b.set_ha_token("t".into(), u64::MAX, None, Some("assist_satellite.hall"))
+        .unwrap();
+    let screen = Screen::connect(&b, &dir);
+    let timer = |room: &str| {
+        let args = json!({"seconds": 600, "name": "pasta", "room": room});
+        tool(&b, "timer", args)
+    };
+    // A body that does not know them (it asked for no `timer` by name): nothing is set.
+    let (r, err) = timer("cucina");
+    assert!(err && r.to_string().contains("no timer was set"), "{r}");
+    let mut s = body(&dir);
+    s.write_all(b"{\"cmd\":\"subscribe\",\"only\":[\"intercom\",\"timer\"]}\n")
+        .unwrap();
+    let mut sub = BufReader::new(s);
+    assert_eq!(line(&mut sub)["ok"], true);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    for (set, here) in [("there", false), ("here", true)] {
+        let r = std::thread::scope(|t| {
+            let asked = t.spawn(|| timer("in cucina"));
+            let ev = line(&mut sub);
+            assert_eq!(ev["event"], "timer");
+            assert_eq!(ev["to"], json!(["assist_satellite.kitchen"]));
+            assert_eq!(
+                (&ev["room"], &ev["seconds"]),
+                (&json!("Cucina"), &json!(600))
+            );
+            let mut s = body(&dir);
+            let r = json!({"cmd": "timer.result", "id": ev["id"], "result": {"set": set}});
+            writeln!(s, "{r}").unwrap();
+            assert_eq!(line(&mut BufReader::new(s))["taken"], true);
+            asked.join().unwrap()
+        });
+        assert!(!r.1, "{}", r.0);
+        assert_eq!(r.0.get("tell_the_user").is_some(), here, "{}", r.0);
+    }
+    // No answer: not said to be set.
+    let (r, err) = timer("cucina");
+    assert!(err && r.to_string().contains("may be on this one"), "{r}");
+    line(&mut sub);
+    // This device's own room, as a timer without one.
+    let (r, err) = timer("hall");
+    assert!(
+        !err && r["started"] == true && r.get("where").is_none(),
+        "{r}"
+    );
+    let ev = line(&mut sub);
+    assert!(ev["event"] == "timer" && ev.get("to").is_none(), "{ev}");
+    // A room without a device: here, and said.
+    let (r, err) = timer("garage");
+    let told = r["tell_the_user"].as_str().unwrap_or("");
+    assert!(
+        !err && r["where"] == "this device" && told.contains("garage"),
+        "{r}"
+    );
+    assert!(line(&mut sub).get("to").is_none());
+    // Two rooms of that name, every one: said, nothing asked.
+    for room in ["camera", "tutta la casa"] {
+        let (r, err) = timer(room);
+        assert!(err, "{room}: {r}");
+    }
+    // Kept to its own room.
+    b.set_room_lock(Some("hall")).unwrap();
+    let (r, err) = timer("cucina");
+    assert!(err && r.to_string().contains("own room"), "{r}");
+    drop(screen);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The only device of the house: a room by name changes nothing but what is said, and once its
+/// body has asked for the rooms Home Assistant is not asked again.
+#[test]
+fn a_room_without_a_device_has_its_timer_and_its_reminder_here() {
+    use std::io::{BufReader, Write};
+    let f = Fake {
+        states: vec![("assist_satellite.hall", "Hall")],
+        ..Fake::default()
+    };
+    let (cfg, dir) = setup("alone", &fake_ha(f.clone()));
+    let b = Arc::new(Brain::new(cfg).unwrap());
+    b.set_ha_token("t".into(), u64::MAX, None, Some("assist_satellite.hall"))
+        .unwrap();
+    let screen = Screen::connect(&b, &dir);
+    let mut s = body(&dir);
+    writeln!(s, "{}", json!({"cmd": "intercom.rooms"})).unwrap();
+    assert_eq!(line(&mut BufReader::new(s))["rooms"], json!([]));
+    let asked = || {
+        let calls = f.calls.lock().unwrap();
+        calls.iter().filter(|c| c["type"] == "get_states").count()
+    };
+    let before = asked();
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let when = rfc3339(at + 3600);
+    for (name, args) in [
+        ("timer", json!({"seconds": 600, "room": "kitchen"})),
+        (
+            "schedule",
+            json!({"when": when, "text": "The oven", "room": "kitchen"}),
+        ),
+    ] {
+        let (r, err) = tool(&b, name, args);
+        let told = r["tell_the_user"].as_str().unwrap_or("");
+        assert!(!err && told.contains("kitchen"), "{r}");
+        assert_eq!(r["where"], "this device");
+    }
+    let (r, err) = tool(&b, "timer", json!({"seconds": 600, "room": "the hall"}));
+    assert!(!err && r.get("tell_the_user").is_none(), "{r}");
+    assert_eq!(asked(), before);
+    drop(screen);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The other rooms are not told before this device knows which satellite is its own; the body
 /// hears when it does, and when it is another one.
 #[test]

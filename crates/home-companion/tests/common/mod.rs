@@ -510,6 +510,7 @@ pub fn frame(index: u64, amp: f32) -> CoreEvent {
         samples: samples.into(),
         index,
         level,
+        clean: None,
     })
 }
 

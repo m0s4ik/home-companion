@@ -44,6 +44,7 @@ fn ent(id: &str, name: &str, area: &str) -> Entity {
         attributes: json!({}),
         members: Vec::new(),
         reach: Vec::new(),
+        holds: Vec::new(),
     }
 }
 

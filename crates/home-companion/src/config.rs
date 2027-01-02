@@ -178,6 +178,9 @@ pub struct AudioCfg {
     pub period_ms: u32,
     pub keep_open: bool,
     pub agc: bool,
+    /// The wake word, the stop words and what is said after them are heard without what the device itself
+    /// plays (crates/audio/src/echo.rs): "Okay Alfred" over a talk radio. Preview.
+    pub echo_filter: bool,
     pub realtime: bool,
     pub volume: f32,
     /// The speaker volume (src/volume.rs): the card's mixer control it goes on ("" = the
@@ -381,6 +384,7 @@ impl Default for AudioCfg {
             period_ms: 20,
             keep_open: true,
             agc: false,
+            echo_filter: false,
             realtime: true,
             volume: 1.0,
             volume_control: "Speaker Amp Master".into(),
@@ -976,6 +980,7 @@ impl Config {
             keep_open: a.keep_open,
             idle_close: Duration::from_secs(30),
             agc: a.agc,
+            echo_filter: a.echo_filter,
             realtime: a.realtime,
             volume: a.volume,
             recorder: a.record.enabled.then(|| audio::RecorderConfig {

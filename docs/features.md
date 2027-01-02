@@ -145,6 +145,18 @@ then `sudo systemctl restart home-companion`. The devices tell each other throug
 must be linked with an administrator's account; one that is not answers by itself, as before. What the messages say:
 [design.md](design.md#11-privacy).
 
+### "Okay Alfred" over a talk radio (preview)
+
+The voices of a talk radio cover yours. With this on, the device takes what it is playing itself out of what its
+microphone hears before looking for the wake word and before sending what you say to Home Assistant. It is off by default; in `/etc/home-companion/home-companion.toml`:
+
+```toml
+[audio]
+echo_filter = true
+```
+
+then `sudo systemctl restart home-companion`.
+
 ## 🏠 From room to room: the intercom
 
 With more than one voice satellite in the house, Alfred speaks to the other rooms. A room is called by the name of its
@@ -229,8 +241,29 @@ touch it to read it whole. Once a day, however many alarms you have. Snooze, and
 ready within six seconds, or Home Assistant's voice cannot be reached, only the card comes. "Good morning", said to him
 at any hour, asks for it, with the setting off too.
 
+**A timer in another room** (in preview; home-companion on both devices): "set a 10 minute timer in the kitchen" runs and
+rings there, as "Pasta · from Living room". If that device does not take it within five seconds (it is off, or has an
+older version) the timer is set where you are, and Alfred says so, and only one of the two rings. While a
+timer rings every other device shows a silent card, "A timer in Kitchen", with **Stop**: touch it, or say "Okay Alfred,
+stop" while nothing sounds where you are. The room that asked for the timer reads its name too, "Kitchen: Pasta is
+ringing". Alarm clocks and reminders are not shown elsewhere and cannot be stopped from there. At night, or with the
+screen put to sleep on purpose, only the room that asked for the timer has the card; do not disturb hides the cards, and
+so does [only its own room](#-only-its-own-room). A room without such a device has its timer where you are, and Alfred
+says so.
+
 Reminders come from your AI ("remind me to call mum at five"): Alfred keeps them on the device and, when one is
-due, shows it full screen with a chime until you tap OK, or say "stop", or put it off ten minutes.
+due, shows it full screen with a chime until you tap OK, or say "stop", or put it off ten minutes. **In another room**
+(in preview): "remind me in the kitchen at seven to turn off the oven" shows it there, with the same OK and ten minutes
+more; if nobody takes it there when it is due, it comes up where you asked for it. To get there its words pass through
+Home Assistant: its administrators can read them, and its recorder keeps them in the history, as the names of the timers
+for another room. To keep them out of it, in Home Assistant's `configuration.yaml`:
+
+```yaml
+recorder:
+  exclude:
+    event_types:
+      - home_companion_intercom
+```
 
 <p align="center">
 <img src="images/timers.png" width="400" alt="Timers and alarms: two timers, one paused, and two alarms with their days"> <!-- state: timers -->
@@ -419,6 +452,12 @@ only standing facts said by you (never what was done today, nor dates), and a na
 "To confirm" until you tap Right. Conversations are kept on the screen too, if you want them (Settings → Language
 and voice → Keep conversations).
 
+**Settings → Language and voice → Memory** (preview; on at first) turns only this off: nothing new is learned, kept or
+recalled, and Home Assistant no longer receives what he knows. What was said shortly before, and not yet learned, is
+not learned later either. What is stored stays on the device and is used again
+when you turn it back on; More → Memories says that it is off and can still forget everything. Reminders, timers,
+lists and the house work as before.
+
 Alfred listens again by himself when his answer is a question. With **Settings → Language and voice → Conversation mode** (off by default)
 he also does after any other answer of Home Assistant he speaks (not after a reflex, which he answers by himself),
 for a few seconds and without the wake word, so you can go on talking; a
@@ -520,11 +559,17 @@ the device itself (no browser), 6 × 4 cells under Alfred's portrait. A tile is 
 **buttons** do what the device's kind suggests (a light or a plug toggles, a scene runs, a shutter opens or closes),
 **values** show a sensor with its last 24 hours, **sliders** set a brightness, a volume, a shutter's position. Shutters
 and valves ask first (Ask for confirmation, on by default, can be switched off per tile); locks, alarms, garage doors
-and gates are never offered. A tile waits for Home Assistant's real state after a tap (a slider stays where you let
+and gates are never offered, nor is a group that holds one. A tile waits for Home Assistant's real state after a tap (a slider stays where you let
 it go meanwhile), and turns red if the command fails; while Home Assistant is not reachable the tiles are dimmed,
 say so and do nothing. Several pages follow the finger across; back home with the arrow beside Alfred's portrait,
 the home button (Home Assistant's view's, at the same place) or a swipe to the right. Empty, it says how to set it up. The same tiles also make a **custom widget** that takes its turn
 on the home.
+
+**A long press on a tile opens its device's controls** (preview), from the board and from the custom widgets: a light's
+brightness, warmth and colours (only what that light can do), a fan's speed, a player's volume, previous, play and
+next, a number's value with − and +, a thermostat's target and its on and off, a cover's position with Open, Stop and Close, a valve's Open and Close. Covers and
+valves ask as their tiles do, except Stop while they move. Scenes, switches, buttons and sensors have no controls: there a long press is
+a tap; a thermostat's tile opens its controls with a tap too. A tap outside closes them, and so do 20 seconds left alone.
 
 A button can call another service than its kind's: **Advanced** in the panel's editor takes a service and its data
 by hand (`cover.set_cover_position` with `{"position": 30}`, `light.turn_on` with a colour). It is limited to a
@@ -595,6 +640,26 @@ name ("put on Radio Example": the favourites first, else the most voted match in
 added to the favourites), stops it, or tells what is on. A sentence that only mentions the radio ("what is on the
 radio tonight") is not a command.
 
+**The news** (in preview): "the news", "play the news" (in Italian "le notizie", "il giornale radio", "dimmi le notizie")
+play the latest bulletin of a newsroom's podcast, then the station that was on comes back; "stop" ends them, and nothing
+comes back. Longer requests, and the other languages, go to Home Assistant's agent. The source is the first of the
+language until another is chosen, in **News bulletin** on the Stations page or in the browser panel's Radio editor, which
+also takes the address of any podcast feed (RSS) with audio the device plays (MP3, Ogg, FLAC; not `.m4a`):
+
+| Language | Sources |
+|---|---|
+| English | NPR News Now (5 min), RNZ News (6 min) |
+| Italian | Sky TG24 (3 min), Giornale radio RDS (2 min) |
+| German | Deutschlandfunk (5 min), tagesschau in 100 Sekunden (2 min) |
+| Dutch | NU.nl (2 min) |
+| Japanese | NHKラジオニュース (5 min) |
+
+A bulletin more than six hours old plays with its time, said and shown; one more than a day old does not play, and the
+device says that there is no recent bulletin. Other music goes on until the bulletin is there; with none within 15
+seconds, the device says that it cannot get the news. "What's in the news?" plays the bulletin; a question about one
+subject ("who won the election?") the agent answers like any other. With the radio off, these phrases go to Home
+Assistant.
+
 One music at a time: the last one started, of a station, AirPlay and Music Assistant, ends the other.
 
 <p align="center">
@@ -604,9 +669,11 @@ One music at a time: the last one started, of a station, AirPlay and Music Assis
 
 **Privacy**: nothing is asked of anyone until the radio is used. Then the directory sees your searches and your home's
 IP address, the station's server sees your IP address while it plays, and the directory counts a click for a station
-when it starts (that is how its popularity list works). An address added by hand, or a station's redirect, makes the
-device open that address, also one inside your home network; only devices let into the browser panel can add
-addresses.
+when it starts (that is how its popularity list works). The news' source sees your IP address when the news is asked for,
+and so do the services its feed sends the audio through; for the sources above, all of it goes over https and nothing is
+asked of an address of your home network. An address added by hand (a station, or a podcast's feed and the audio
+it names), or a station's redirect, makes the device open that address, also one inside your home network; only
+devices let into the browser panel can add addresses.
 
 **Formats**: MP3, AAC, Ogg Vorbis and FLAC streams play. AAC+ (HE-AAC), Opus and HLS streams (`.m3u8`) do not:
 stations the directory lists in those formats are left out of the searches, and a stream that turns out to be one
@@ -656,6 +723,17 @@ limits and web search stay as they are. **Check and repair** looks at every step
 setup again and redoes what is missing; **Unlink** takes away what the device added to Home Assistant. A device
 installed again finds its old entries there: [what it does with them, and when to remove one by
 hand](../packaging/INSTALL.md).
+
+**Assistant** (preview) says who answers on the device: Alfred, made for it, or one of the assistants you already have
+in Home Assistant. With one of yours Alfred keeps his look, his sounds and what he does without Home Assistant; the AI
+and the voice are your assistant's, and what the voice may do in the house is decided in Home Assistant. If its agent
+lacks this device's tools (reminders, lists, the intercom) the page says so, and when the agent belongs to an AI
+integration **Repair** adds them, nothing else of it changed. From then on that assistant depends on this device,
+wherever you use it: if the device cannot be reached when Home Assistant starts, its conversations fail on your phone
+and on the other devices too, until the device is back. Choosing another assistant, or **Unlink**, takes the tools off
+again (only if it was Repair that put them there). An assistant repaired from two devices has the tools of both and
+cannot tell which one you speak to: better one assistant for each. Home Assistant's built-in agent cannot take them.
+Alfred's own assistant stays as it was, and choosing it again brings it back. "Only its own room" needs Alfred's own.
 
 **AI use** shows what the conversations cost: today, this month and the last 30 days. It is an estimate from
 reference prices, or the real numbers if your AI in Home Assistant is the

@@ -477,7 +477,7 @@ fn pages_are_light() {
     // the device's frame, the turn's strip, the remote screen's states), about 155 with the
     // board's editor, about 165 with the custom widget drawn in Home's preview, about 177 with
     // the radio's editor and widget, about 194 with the background sounds' editor and widget
-    // (their twelve glyphs); the fonts, the pictures and the vendored grid (loaded by the
+    // (their twelve glyphs), about 197 with the news' source; the fonts, the pictures and the vendored grid (loaded by the
     // board's section only) apart.
     let total = INDEX.len() + CSS.len() + JS.len();
     assert!(total < 200 * 1024, "{total} bytes");
@@ -696,7 +696,7 @@ fn the_radio_routes() {
     assert_eq!(last(&p)["op"], "radio.status");
     assert_eq!(status(&p, &req("GET", "/api/radio", &[], "")), 401);
     let all = r#"{"search":"s","ref":"r","url":"https://radio.example/x","name":"N","to":1,
-                  "op":"set","key":"panel","token":"x","page":"quotes"}"#;
+                  "op":"set","key":"panel","token":"x","page":"quotes","source":"builtin:x"}"#;
     for (path, op, fields) in [
         (
             "/api/radio/add",
@@ -710,13 +710,15 @@ fn the_radio_routes() {
             "radio.play",
             &["search", "ref", "url", "name"],
         ),
+        ("/api/radio/news", "radio.news", &[]),
+        ("/api/radio/news_set", "radio.news_set", &["source", "url"]),
         ("/api/radio/stop", "radio.stop", &[]),
     ] {
         assert_eq!(status(&p, &post(path, all, &[])), 200, "{path}");
         let a = last(&p);
         assert_eq!(a["op"], op);
         assert_eq!(a["token"], GOOD);
-        for k in ["search", "ref", "url", "name", "to", "key", "page"] {
+        for k in ["search", "ref", "url", "name", "to", "key", "page", "source"] {
             assert_eq!(a.get(k).is_some(), fields.contains(&k), "{path} {k}");
         }
     }

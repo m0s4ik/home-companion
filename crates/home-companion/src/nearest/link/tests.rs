@@ -95,6 +95,8 @@ fn messages_go_and_come_also_after_a_connection_lost() {
     for _ in 0..2 {
         // Before the connection: dropped, not kept for later.
         way.send(theirs.clone());
+        // Also by a writer that was busy until now.
+        std::thread::sleep(TOO_LATE);
         let mut s = Server::accept(&l, true);
         assert_eq!(rx.recv_timeout(WAIT), Ok(Event::Up));
         for id in 2..4 {

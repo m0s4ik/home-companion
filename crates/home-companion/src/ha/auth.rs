@@ -24,8 +24,10 @@ use serde::{Deserialize, Serialize};
 /// The linked tokens, in the state directory.
 pub const AUTH_FILE: &str = "ha-auth.json";
 
-/// A refresh this long before the access token expires.
-const MARGIN: u64 = 60;
+/// A refresh this long before the access token expires. More than the brain's 30 s
+/// (`crates/brain/src/ha.rs`) and the minute between two hand-overs (`brain_link::feed_ha_token`)
+/// together: else the brain is without a token for the last seconds of each.
+const MARGIN: u64 = 120;
 
 /// Larger responses are refused (a token response is a few hundred bytes).
 const MAX_RESPONSE: usize = 64 << 10;
@@ -443,7 +445,7 @@ impl Auth {
             || std::fs::metadata(&self.token_file).is_ok_and(|m| m.is_file() && m.len() > 0)
     }
 
-    /// The linked tokens, refreshed if they expire within a minute; `Ok(None)` when not linked.
+    /// The linked tokens, refreshed if they expire within two minutes; `Ok(None)` when not linked.
     pub fn linked_tokens(&self) -> Result<Option<Tokens>, TokenError> {
         let _g = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let t = match load(&self.auth_file) {

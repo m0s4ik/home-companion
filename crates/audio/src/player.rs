@@ -5,6 +5,7 @@
 
 use crate::backend::Playback;
 use crate::clock::{ClockFit, Point, raw_micros};
+use crate::echo::Reference;
 use crate::mixer::{Group, MixBus, StreamShared};
 use crate::resample::{Quality, StreamResampler, resample_clip};
 use crate::stats::{StatsShared, thread_cpu_seconds, try_realtime};
@@ -347,6 +348,8 @@ pub(crate) struct PlayThreadCfg {
     pub realtime_prio: bool,
     /// false only for the file backend in non-real-time mode.
     pub realtime_pacing: bool,
+    /// What is played goes here too, for the echo filter.
+    pub reference: Option<Arc<Reference>>,
 }
 
 /// The single owner of the speaker. Never returns early except on stop or a device error.
@@ -452,6 +455,9 @@ fn playback_loop(
         let r = mixer.render(&mut buf, ch);
         if r.starved {
             stats.stream_starved.fetch_add(1, Ordering::Relaxed);
+        }
+        if let Some(r) = &cfg.reference {
+            r.write(written, &buf, ch);
         }
         be.write(&buf)?;
         written += (buf.len() / ch) as u64;

@@ -18,7 +18,7 @@
 //!
 //! Nothing here names a room or an entity: the user's choices come from settings.toml.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -93,13 +93,25 @@ struct Attrs {
     device_class: Option<String>,
     #[serde(default)]
     state_class: Option<String>,
+    /// A group's members.
+    #[serde(default)]
+    entity_id: Value,
+}
+
+/// The members in an `entity_id` attribute (a scene's are what it sets: it is no group).
+fn members(id: &str, list: Option<&Value>) -> Vec<String> {
+    if !safety::is_group(id) {
+        return Vec::new();
+    }
+    let list = list.and_then(Value::as_array).into_iter().flatten();
+    list.filter_map(Value::as_str).map(str::to_string).collect()
 }
 
 /// The domains the widget and the board's tiles may ever show; anything else (locks, alarms,
 /// trackers, cameras…) never enters the catalogue, so it can never reach the browser panel
 /// either. Of these, an entity the gates never allow (a garage door, a gate, a relay named so:
 /// [`safety::SafetyCfg::entity_gate`]) stays out too.
-pub const DOMAINS: [&str; 17] = [
+pub const DOMAINS: [&str; 18] = [
     "sensor",
     "input_number",
     "binary_sensor",
@@ -117,16 +129,52 @@ pub const DOMAINS: [&str; 17] = [
     "cover",
     "valve",
     "number",
+    "climate",
 ];
 
 /// A `get_states` answer (its text) → the catalogue, by name. A sensor counts only when its
 /// state is a number (or unavailable now); what the gates never allow is left out.
+#[cfg(test)]
 pub fn parse_catalog(text: &str) -> Result<Vec<Entity>, String> {
+    read_catalog(text).map(|(c, _)| c)
+}
+
+/// The catalogue ([`parse_catalog`]), and all that the gates never allow: by what it is, or a
+/// group that holds such a thing (groups of groups too).
+pub fn read_catalog(text: &str) -> Result<(Vec<Entity>, HashSet<String>), String> {
     let a: Answer = serde_json::from_str(text).map_err(|e| format!("get_states: {e}"))?;
     if !a.success {
         return Err("get_states refused".into());
     }
     let gates = safety::SafetyCfg::default();
+    let mut barred: HashSet<String> = HashSet::new();
+    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+    for r in &a.result {
+        let text = |s: &Option<String>| s.clone().unwrap_or_default();
+        let (class, name) = (
+            text(&r.attributes.device_class),
+            text(&r.attributes.friendly_name),
+        );
+        if gates.entity_gate(&r.entity_id, &class, &name) == safety::Gate::Never {
+            barred.insert(r.entity_id.clone());
+        }
+        let m = members(&r.entity_id, Some(&r.attributes.entity_id));
+        if !m.is_empty() {
+            groups.push((r.entity_id.clone(), m));
+        }
+    }
+    // Until no more groups are: each round goes one group deeper.
+    loop {
+        let before = barred.len();
+        for (id, m) in &groups {
+            if m.iter().any(|m| barred_member(m, &barred, &gates)) {
+                barred.insert(id.clone());
+            }
+        }
+        if barred.len() == before {
+            break;
+        }
+    }
     let mut out: Vec<Entity> = a
         .result
         .into_iter()
@@ -150,13 +198,18 @@ pub fn parse_catalog(text: &str) -> Result<Vec<Entity>, String> {
                 "sensor" => {
                     r.state.parse::<f64>().is_ok() || super::weather::is_unavailable(&r.state)
                 }
-                _ => gates.entity_gate(&e.id, &e.device_class, &e.name) != safety::Gate::Never,
+                _ => !barred.contains(&e.id),
             };
             ok.then_some(e)
         })
         .collect();
     out.sort_by_key(|e| e.name.to_lowercase());
-    Ok(out)
+    Ok((out, barred))
+}
+
+/// A group's member that is never controlled: known so, or so by its id alone.
+fn barred_member(id: &str, barred: &HashSet<String>, gates: &safety::SafetyCfg) -> bool {
+    barred.contains(id) || gates.entity_gate(id, "", "") == safety::Gate::Never
 }
 
 /// The `get_states` request.
@@ -236,6 +289,61 @@ pub struct State {
     pub min: Option<f64>,
     pub max: Option<f64>,
     pub step: Option<f64>,
+    /// What the entity can do (`supported_features`, its domain's bits).
+    pub features: Option<f64>,
+    /// A light's white now, its warmest and its coldest (`color_temp_kelvin` and its min and
+    /// max), and its colour's hue (0-360, of `hs_color`).
+    pub kelvin: Option<f64>,
+    pub kelvin_min: Option<f64>,
+    pub kelvin_max: Option<f64>,
+    pub hue: Option<f64>,
+    pub light: LightModes,
+    /// A thermostat's target, its reading, the target's range and step (`temperature`,
+    /// `current_temperature`, `min_temp`, `max_temp`, `target_temp_step`).
+    pub target: Option<f64>,
+    pub current: Option<f64>,
+    pub target_min: Option<f64>,
+    pub target_max: Option<f64>,
+    pub target_step: Option<f64>,
+    /// A group's members (`entity_id`); one of them is never controlled, so neither is the group
+    /// ([`States::bar_groups`]).
+    pub members: Vec<String>,
+    pub barred: bool,
+}
+
+/// What a light can do (`supported_color_modes`) and does (`color_mode`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LightModes {
+    pub dims: bool,
+    /// It has whites from warm to cold; it has colours.
+    pub white: bool,
+    pub colour: bool,
+    /// A colour is on now, not a white (whose hue Home Assistant tells too).
+    pub coloured: bool,
+}
+
+/// A colour mode that is a colour.
+fn is_colour(mode: &str) -> bool {
+    matches!(mode, "hs" | "xy" | "rgb" | "rgbw" | "rgbww")
+}
+
+/// The attributes of a light's colours in `a` into `st`: only those present (null: gone).
+fn read_light(st: &mut State, a: &Value) {
+    if let Some(v) = a.get("supported_color_modes") {
+        let modes: Vec<&str> = v
+            .as_array()
+            .map(|l| l.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        st.light.dims = modes.iter().any(|m| !matches!(*m, "onoff" | "unknown"));
+        st.light.white = modes.contains(&"color_temp");
+        st.light.colour = modes.iter().any(|m| is_colour(m));
+    }
+    if let Some(v) = a.get("color_mode") {
+        st.light.coloured = v.as_str().is_some_and(is_colour);
+    }
+    if let Some(v) = a.get("hs_color") {
+        st.hue = v.get(0).and_then(Value::as_f64).filter(|h| h.is_finite());
+    }
 }
 
 /// The numeric attributes kept (attribute → field).
@@ -248,11 +356,20 @@ fn number_slot<'a>(st: &'a mut State, key: &str) -> Option<&'a mut Option<f64>> 
         "min" => &mut st.min,
         "max" => &mut st.max,
         "step" => &mut st.step,
+        "supported_features" => &mut st.features,
+        "color_temp_kelvin" => &mut st.kelvin,
+        "min_color_temp_kelvin" => &mut st.kelvin_min,
+        "max_color_temp_kelvin" => &mut st.kelvin_max,
+        "temperature" => &mut st.target,
+        "current_temperature" => &mut st.current,
+        "min_temp" => &mut st.target_min,
+        "max_temp" => &mut st.target_max,
+        "target_temp_step" => &mut st.target_step,
         _ => return None,
     })
 }
 
-const NUMBERS: [&str; 7] = [
+const NUMBERS: [&str; 16] = [
     "brightness",
     "volume_level",
     "current_position",
@@ -260,6 +377,15 @@ const NUMBERS: [&str; 7] = [
     "min",
     "max",
     "step",
+    "supported_features",
+    "color_temp_kelvin",
+    "min_color_temp_kelvin",
+    "max_color_temp_kelvin",
+    "temperature",
+    "current_temperature",
+    "min_temp",
+    "max_temp",
+    "target_temp_step",
 ];
 
 /// The numeric attributes of `a` (an attributes object) into `st`: only those present.
@@ -287,6 +413,33 @@ fn attr(a: &Value, k: &str) -> Option<String> {
 }
 
 impl States {
+    /// Marks the groups that hold something never controlled: `barred` is the catalogue's
+    /// ([`read_catalog`]); without it, a member's id and its state here still tell.
+    pub fn bar_groups(&mut self, barred: &HashSet<String>) {
+        // Most homes have no group here.
+        if self
+            .by_id
+            .values()
+            .all(|s| s.members.is_empty() && !s.barred)
+        {
+            return;
+        }
+        let gates = safety::SafetyCfg::default();
+        let here: HashSet<String> = self
+            .by_id
+            .iter()
+            .filter(|(id, s)| {
+                gates.entity_gate(id, &s.device_class, &s.name) == safety::Gate::Never
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for (id, s) in &mut self.by_id {
+            let member = |m: &String| here.contains(m) || barred_member(m, barred, &gates);
+            s.barred =
+                !s.members.is_empty() && (barred.contains(id) || s.members.iter().any(member));
+        }
+    }
+
     /// An event of the subscription; true when something changed (only the entities named are
     /// touched; nothing is copied).
     pub fn apply(&mut self, ev: &Value) -> bool {
@@ -301,9 +454,12 @@ impl States {
                     title: attr(&a, "media_title").unwrap_or_default(),
                     artist: attr(&a, "media_artist").unwrap_or_default(),
                     device_class: attr(&a, "device_class").unwrap_or_default(),
+                    members: members(id, a.get("entity_id")),
+                    barred: self.by_id.get(id).is_some_and(|s| s.barred),
                     ..Default::default()
                 };
                 read_numbers(&mut new, &a);
+                read_light(&mut new, &a);
                 if self.by_id.get(id) != Some(&new) {
                     self.by_id.insert(id.clone(), new);
                     changed = true;
@@ -334,7 +490,11 @@ impl States {
                         if let Some(v) = attr(a, "device_class") {
                             st.device_class = v;
                         }
+                        if let Some(v) = a.get("entity_id") {
+                            st.members = members(id, Some(v));
+                        }
                         read_numbers(st, a);
+                        read_light(st, a);
                     }
                 }
                 if let Some(gone) = c.pointer("/-/a").and_then(Value::as_array) {
@@ -343,6 +503,10 @@ impl States {
                             "media_title" => st.title.clear(),
                             "media_artist" => st.artist.clear(),
                             "device_class" => st.device_class.clear(),
+                            "entity_id" => st.members.clear(),
+                            "hs_color" => st.hue = None,
+                            "color_mode" => st.light.coloured = false,
+                            "supported_color_modes" => st.light = LightModes::default(),
                             k => {
                                 if let Some(slot) = number_slot(st, k) {
                                     *slot = None;
@@ -613,6 +777,63 @@ mod tests {
         .unwrap()
     }
 
+    /// A group with a garage door in it, or in a group in it, is never controlled: out of the
+    /// catalogue, and marked among the states.
+    #[test]
+    fn a_group_that_holds_a_garage_door() {
+        let e = |id: &str, a: Value| json!({"entity_id": id, "state": "open", "attributes": a});
+        let text = json!({"id": 1, "type": "result", "success": true, "result": [
+            e("cover.outer", json!({"entity_id": ["cover.inner"]})),
+            e("cover.inner", json!({"entity_id": ["cover.a", "cover.b"]})),
+            e("cover.a", json!({"device_class": "shutter"})),
+            e("cover.b", json!({"device_class": "garage"})),
+            e("cover.shutters", json!({"entity_id": ["cover.a", "cover.shutters"]})),
+            e("switch.all", json!({"entity_id": ["switch.garage"]})),
+            e("scene.night", json!({"entity_id": ["cover.b"]})),
+            e("light.odd", json!({"entity_id": "light.a"})),
+        ]})
+        .to_string();
+        let (c, barred) = read_catalog(&text).unwrap();
+        let mut ids: Vec<&str> = c.iter().map(|e| e.id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(
+            ids,
+            ["cover.a", "cover.shutters", "light.odd", "scene.night"]
+        );
+        let mut s = States::default();
+        s.apply(&json!({"a": {
+            "cover.outer": {"s": "open", "a": {"entity_id": ["cover.inner"]}},
+            "cover.shutters": {"s": "open", "a": {"entity_id": ["cover.a"]}},
+            "cover.by_name": {"s": "open", "a": {"entity_id": ["cover.garage_door"]}},
+            "scene.night": {"s": "x", "a": {"entity_id": ["cover.b"]}},
+        }}));
+        let marked = |s: &States| {
+            let mut v: Vec<String> = s
+                .by_id
+                .iter()
+                .filter(|(_, s)| s.barred)
+                .map(|(id, _)| id.clone())
+                .collect();
+            v.sort_unstable();
+            v
+        };
+        s.bar_groups(&HashSet::new());
+        assert_eq!(
+            marked(&s),
+            ["cover.by_name"],
+            "without the catalogue: by id"
+        );
+        s.bar_groups(&barred);
+        assert_eq!(marked(&s), ["cover.by_name", "cover.outer"]);
+        // A member more, then the garage door gone.
+        s.apply(
+            &json!({"c": {"cover.shutters": {"+": {"a": {"entity_id": ["cover.a", "cover.b"]}}},
+            "cover.by_name": {"-": {"a": ["entity_id"]}}}}),
+        );
+        s.bar_groups(&barred);
+        assert_eq!(marked(&s), ["cover.outer", "cover.shutters"]);
+    }
+
     #[test]
     fn the_catalogue_keeps_only_what_the_widget_may_show() {
         let c = parse_catalog(&fixture("widgets-get-states.json")).unwrap();
@@ -856,6 +1077,78 @@ mod tests {
         assert!(s.apply(&moved));
         assert_eq!(s.by_id["cover.living_room"].position, Some(20.0));
         assert!(!s.apply(&moved), "the same again: nothing changes");
+    }
+
+    #[test]
+    fn a_thermostats_degrees_are_kept_and_follow_changes() {
+        let mut s = States::default();
+        assert!(
+            s.apply(&serde_json::json!({"a": {"climate.a": {"s": "heat", "a": {
+            "temperature": 21, "current_temperature": 20.3, "min_temp": 7, "max_temp": 30,
+            "target_temp_step": 0.5, "supported_features": 385}}}}))
+        );
+        let t = s.by_id["climate.a"].clone();
+        assert_eq!((t.target, t.current), (Some(21.0), Some(20.3)));
+        assert_eq!(
+            (t.target_min, t.target_max, t.target_step),
+            (Some(7.0), Some(30.0), Some(0.5))
+        );
+        // Off, some have no target.
+        assert!(
+            s.apply(&serde_json::json!({"c": {"climate.a": {"+": {"s": "off",
+            "a": {"temperature": null}}}}}))
+        );
+        assert_eq!(s.by_id["climate.a"].target, None);
+    }
+
+    #[test]
+    fn a_lights_colours_are_kept_and_follow_changes() {
+        let mut s = States::default();
+        assert!(s.apply(&serde_json::json!({"a": {
+            "light.lamp": {"s": "on", "a": {"supported_features": 44, "color_mode": "color_temp",
+                "supported_color_modes": ["color_temp", "xy"], "color_temp_kelvin": 2700,
+                "min_color_temp_kelvin": 2000, "max_color_temp_kelvin": 6535,
+                "hs_color": [28.3, 65.6]}},
+            "light.plain": {"s": "on", "a": {"supported_color_modes": ["onoff"]}}}})));
+        let lamp = s.by_id["light.lamp"].clone();
+        let modes = |dims, white, colour, coloured| LightModes {
+            dims,
+            white,
+            colour,
+            coloured,
+        };
+        assert_eq!(lamp.light, modes(true, true, true, false));
+        assert_eq!(
+            (
+                lamp.features,
+                lamp.kelvin,
+                lamp.kelvin_min,
+                lamp.kelvin_max,
+                lamp.hue
+            ),
+            (
+                Some(44.0),
+                Some(2700.0),
+                Some(2000.0),
+                Some(6535.0),
+                Some(28.3)
+            )
+        );
+        assert_eq!(s.by_id["light.plain"].light, LightModes::default());
+        // A colour: the white's kelvin is null then.
+        assert!(
+            s.apply(&serde_json::json!({"c": {"light.lamp": {"+": {"a": {
+            "color_mode": "xy", "color_temp_kelvin": null, "hs_color": [240, 100]}}}}}))
+        );
+        let lamp = &s.by_id["light.lamp"];
+        assert_eq!((lamp.kelvin, lamp.hue), (None, Some(240.0)));
+        assert!(lamp.light.coloured && lamp.light.white);
+        assert!(
+            s.apply(&serde_json::json!({"c": {"light.lamp": {"+": {"s": "off"},
+            "-": {"a": ["hs_color", "color_mode"]}}}}))
+        );
+        let lamp = &s.by_id["light.lamp"];
+        assert_eq!((lamp.hue, lamp.light.coloured), (None, false));
     }
 
     #[test]

@@ -30,6 +30,7 @@ use reflex::verdict::{self as rv, Verdict};
 
 mod alarm_events;
 mod answers;
+mod bells;
 mod by_voice;
 mod events;
 mod from_screen;
@@ -515,6 +516,10 @@ pub struct Core {
     /// A short notice about the question ("Chiudo …", "Va bene, lascio stare") awaited from
     /// the voice: played when it comes in time, in any phase but a ringing bell.
     notice_wait: Option<(u64, Instant)>,
+    /// Until when a notice is being said: the music is down under it.
+    notice_until: Option<Instant>,
+    /// The news asked by voice, and what is left to say of them.
+    news_asked: media::NewsAsked,
     /// A spoken yes to that question was received: its commands run then, unless a no comes
     /// first (the stop word listens meanwhile).
     confirming: Option<(i64, Instant)>,
@@ -579,6 +584,12 @@ pub struct Core {
     intercom: crate::intercom::Intercom,
     /// The window last sent to the screen.
     intercom_shown: Option<crate::intercom::View>,
+    /// The timers for other rooms, and what rings there.
+    bells: crate::intercom::Bells,
+    /// The reminders for other rooms, and theirs here.
+    reminders: crate::intercom::Reminders,
+    /// When the rooms were asked because somebody unknown spoke.
+    unknown_spoke: Option<Instant>,
     /// The microphone recording for the intercom.
     rec: Option<intercom::Rec>,
     /// The other rooms (None: not known yet), and the last message with its voice.
@@ -692,6 +703,8 @@ impl Core {
             question_text: String::new(),
             asking_voice: None,
             notice_wait: None,
+            notice_until: None,
+            news_asked: Default::default(),
             confirming: None,
             dinged: None,
             run: None,
@@ -725,6 +738,9 @@ impl Core {
             rise: None,
             intercom: Default::default(),
             intercom_shown: None,
+            bells: Default::default(),
+            reminders: Default::default(),
+            unknown_spoke: None,
             rooms: None,
             kept: None,
             voice: None,
@@ -743,6 +759,7 @@ impl Core {
 
     /// The event loop; returns when asked to quit (or every sender is gone).
     pub fn run(mut self, rx: Receiver<CoreEvent>) -> Summary {
+        self.bells_start();
         self.ui(UiCommand::View(self.phase));
         self.summary.phases.push(self.phase);
         if let Some(s) = &self.d.settings {
@@ -803,7 +820,13 @@ impl Core {
             if let Some(d) = self.near_wake.deadline() {
                 until = until.min(d);
             }
+            if let Some(d) = self.notice_until {
+                until = until.min(d);
+            }
             if let Some(d) = self.held_deadline() {
+                until = until.min(d);
+            }
+            if let Some(d) = self.bells_deadline() {
                 until = until.min(d);
             }
             if let Some(d) = self.radio_ring_deadline() {
@@ -853,9 +876,14 @@ impl Core {
             if self.near_wake.expire(now) {
                 self.duck_music(self.phase);
             }
+            if self.notice_until.is_some_and(|d| now >= d) {
+                self.notice_until = None;
+                self.duck_music(self.phase);
+            }
             if self.held_deadline().is_some_and(|d| now >= d) {
                 self.intercom_sync();
             }
+            self.bells_step(now);
             self.music_timer_step();
             self.morning_step();
             self.recipe_step();
@@ -1408,9 +1436,11 @@ impl Core {
         // card, the tile and the music reflexes with it).
         if let Some(r) = &self.d.radio {
             r.expire(now);
+            r.news_late(now);
         }
         self.sendspin_expire(now);
         self.music_timer_ends();
+        self.news_told_step();
         self.morning_tick();
         if self.d.timers.in_final_seconds(unix)
             && final_tick_allowed(

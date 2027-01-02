@@ -1736,6 +1736,7 @@ fn a_call_is_answered_over_the_pad() {
     ui.show_intercom(Some(&View {
         shown: Shown::Incoming,
         name: "Kitchen".into(),
+        what: String::new(),
     }));
     sent(&rx);
     for y in (400..700).step_by(20) {

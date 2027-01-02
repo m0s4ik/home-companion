@@ -313,6 +313,9 @@ impl<S: Screen> Ui<S> {
             return;
         }
         let mut r = self.radio.borrow_mut();
+        if d.radio == 3 {
+            r.status = samples::news_status(l);
+        }
         r.favourites = samples::radio_favourites(l);
         let mut st = samples::radio_status(l);
         if d.radio_long {
@@ -367,8 +370,12 @@ impl<S: Screen> Ui<S> {
             let v = crate::intercom::View {
                 shown,
                 name: l.sample("intercom_room").into(),
+                what: match shown {
+                    crate::intercom::Shown::FarBell { asked: false, .. } => String::new(),
+                    _ => l.sample("timer_name").into(),
+                },
             };
-            let w = super::super::IntercomWindow::of(&v, &l);
+            let w = super::super::IntercomWindow::of(&v, &l, &self.character_name());
             self.screen.set_intercom(Some(&w));
         }
         let w = |k: &str| l.text(k).to_string();
@@ -419,7 +426,11 @@ impl<S: Screen> Ui<S> {
             paused,
             due_unix: DEMO_NOW + 462.0,
         };
-        let eggs = l.sample("timer_name").to_string();
+        let mut eggs = l.sample("timer_name").to_string();
+        if d.from_room {
+            let t = l.text("timer_from").replace("{name}", &eggs);
+            eggs = t.replace("{room}", l.sample("intercom_room"));
+        }
         {
             let mut desk = self.desk.borrow_mut();
             desk.timers = vec![timer("a", &eggs, "07:42", 0.77, false)];
@@ -845,7 +856,7 @@ impl<S: Screen> Ui<S> {
                 status: format!(
                     "{} · {}",
                     l.text("brain_status")
-                        .replace("{facts}", &n)
+                        .replace("{facts}", &l.text("tile_memories").replace("{n}", &n))
                         .replace("{model}", "gpt-5-mini"),
                     l.text("tidy_line")
                         .replace("{t}", "03:30")
@@ -855,6 +866,11 @@ impl<S: Screen> Ui<S> {
                 ),
                 sent: word(&l, "memories_sent", &self.character.name),
                 more: more_line(&l, 1),
+                off: if d.memory_off {
+                    l.text("memories_off").into()
+                } else {
+                    String::new()
+                },
                 facts: vec![
                     MemoryLine {
                         id: 2,
@@ -965,6 +981,7 @@ impl<S: Screen> Ui<S> {
                     .collect()
             };
             p.choices = crate::ha::setup::Choices {
+                assistant: picks(&[("", ""), ("home", "Home Assistant"), ("jarvis", "Jarvis")]),
                 ai: picks(&[
                     ("gemini", "Google Gemini"),
                     ("openai", "OpenAI"),
@@ -1031,6 +1048,15 @@ impl<S: Screen> Ui<S> {
             if d.ha == 2 {
                 p.done = true;
                 p.rows[6] = row("satellite", Level::Ok, "ok", &[], false);
+            }
+            if d.ha == 8 {
+                let who = ("assistant", "Jarvis");
+                let voice = [who, ("stt", "OpenAI STT"), ("tts", "OpenAI TTS")];
+                p.rows[4] = row("agent", Level::Warn, "other_no_tools", &[who], true);
+                p.rows[5] = row("pipeline", Level::Ok, "other_ok", &voice, false);
+                p.rows[6] = row("satellite", Level::Ok, "other_ok", &[who], false);
+                p.choices.current.assistant = "jarvis".into();
+                p.choices.assistant_name = "Jarvis".into();
             }
             if d.ha == 5 {
                 self.show_restart(&Why::Room("Alfred Kitchen".into()));

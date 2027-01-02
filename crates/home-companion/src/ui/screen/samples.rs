@@ -327,6 +327,23 @@ pub fn radio_favourites(l: &Locale) -> Vec<Station> {
         .collect()
 }
 
+/// The news on air, from the language's source.
+pub fn news_status(l: &Locale) -> Option<Status> {
+    let source = crate::radio::news::source(None, &l.code)?;
+    Some(Status {
+        station: Station {
+            name: source.name,
+            url: source.url,
+            ..Default::default()
+        },
+        state: PlayState::Playing,
+        artist: String::new(),
+        title: l.sample("news_title").into(),
+        news: true,
+        from: None,
+    })
+}
+
 /// The stations' names made as long as Radio Browser's real ones get.
 pub fn lengthen(stations: &mut [Station]) {
     for s in stations {
@@ -341,6 +358,8 @@ pub fn radio_status(l: &Locale) -> Status {
         state: PlayState::Playing,
         artist: l.sample("radio_artist").into(),
         title: l.sample("radio_track").into(),
+        news: false,
+        from: None,
     }
 }
 

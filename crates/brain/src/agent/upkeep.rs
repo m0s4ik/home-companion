@@ -3,6 +3,7 @@
 
 //! Reminders and what the brain does by itself: the jobs that are due, the nightly tidy-up.
 
+use super::intercom_tools::Remind;
 use super::*;
 
 impl Brain {
@@ -46,6 +47,7 @@ impl Brain {
         if when > at + 366 * 86400 {
             return Err("more than a year ahead: not allowed".into());
         }
+        let room = self.room_to_remind(&get("room"))?;
         let m = self.mem();
         if jobs::count_pending(m.db()) >= self.cfg.jobs.max_active as i64 {
             return Err(format!(
@@ -55,16 +57,31 @@ impl Brain {
         }
         let id = jobs::add(m.db(), when, &repeat, &text, &how, "voice", at)
             .map_err(|e| e.to_string())?;
-        log::info!(event = "brain_job", id = id, how = how.as_str(), repeat = repeat.as_str(); "reminder {id} set");
-        Ok(json!({"id": id, "when": local_time_text(when),
-            "note": "card first; spoken only if not touched, and never in the quiet hours unless how=voice"}))
+        let mut set = json!({"id": id, "when": local_time_text(when),
+            "note": "card first; spoken only if not touched, and never in the quiet hours unless how=voice"});
+        let far = match &room {
+            Remind::There { room, satellites } => {
+                jobs::set_room(m.db(), id, room, satellites).map_err(|e| e.to_string())?;
+                set["where"] = json!(room);
+                true
+            }
+            Remind::Here(Some(why)) => {
+                set["where"] = json!("this device");
+                set["tell_the_user"] = json!(why);
+                false
+            }
+            Remind::Here(None) => false,
+        };
+        log::info!(event = "brain_job", id = id, how = how.as_str(), repeat = repeat.as_str(), far = far; "reminder {id} set");
+        Ok(set)
     }
 
     /// One scheduler pass (once a minute, from main): the nightly tidy-up, the morning summary,
     /// due reminders. Returns the events for the body (`notify`).
     pub fn tick(&self, at: i64) -> Vec<Value> {
         let l = clock::local(at);
-        if let Some(start) = crate::config::hm(&self.cfg.memory.consolidate_at)
+        if self.memory_on()
+            && let Some(start) = crate::config::hm(&self.cfg.memory.consolidate_at)
             && let Some(day) = window_day(l, start, 360)
             && self.mem().meta("tidy_day").as_deref() != Some(&day.to_string())
         {
@@ -125,21 +142,52 @@ impl Brain {
             log::info!(event = "brain_job", missed = pass.missed.len(); "{} reminders missed", pass.missed.len());
         }
         for j in &pass.speak {
-            self.announce(&j.text);
+            // In its room, and here when it cannot be said there.
+            if j.to().is_empty() || !self.announce_on(&j.text, &j.to()) {
+                self.announce(&j.text);
+            }
         }
         events
     }
 
     /// Home Assistant says it on the device's satellite.
     pub(super) fn announce(&self, text: &str) {
-        let Some(ha) = self.ha() else { return };
+        self.announce_on(text, &[&self.satellite()]);
+    }
+
+    /// The same on other satellites; false when it was not said.
+    fn announce_on(&self, text: &str, satellites: &[&str]) -> bool {
+        let Some(ha) = self.ha() else { return false };
         let cmd = json!({"type": "call_service", "domain": "assist_satellite", "service": "announce",
             "service_data": {"message": text},
-            "target": {"entity_id": self.satellite()}});
+            "target": {"entity_id": satellites}});
         match ha.call(cmd, Duration::from_secs(15)) {
             Ok(_) => log::info!(event = "brain_job"; "reminder spoken through Home Assistant"),
-            Err(e) => log::warn!(event = "brain_job"; "announce: {e}"),
+            Err(e) => {
+                log::warn!(event = "brain_job"; "announce: {e}");
+                return false;
+            }
         }
+        true
+    }
+
+    /// Nobody in its room took the reminder `id` (`job.here`): it is this device's, which hears of
+    /// it again. How many changed.
+    pub fn job_here(&self, id: i64) -> Result<usize, String> {
+        let job = {
+            let m = self.mem();
+            let far = jobs::get(m.db(), id).map_err(|e| e.to_string())?;
+            if far.is_none_or(|j| j.status != "delivered" || j.to().is_empty()) {
+                return Ok(0);
+            }
+            jobs::set_room(m.db(), id, "", "").map_err(|e| e.to_string())?;
+            jobs::get(m.db(), id).map_err(|e| e.to_string())?
+        };
+        log::info!(event = "brain_job", id = id; "reminder {id}: its room did not answer, it is here");
+        if let (Some(j), Some(hub)) = (job, self.hub.get()) {
+            hub.broadcast(&[notify(&j)]);
+        }
+        Ok(1)
     }
 
     /// The morning summary of `[briefing] at`: it greets by itself.
@@ -247,6 +295,10 @@ impl Brain {
             skipped: why.into(),
             ..Default::default()
         };
+        // Not saved as the last one: the one before says more.
+        if !self.memory_on() {
+            return skipped("memory off");
+        }
         if !self.ai.available() {
             let r = skipped("no AI");
             self.save_tidy(&r);
@@ -305,6 +357,9 @@ impl Brain {
             return r;
         };
         let mut m = self.mem();
+        if !self.memory_on() {
+            return skipped("memory off");
+        }
         let r = m.apply_tidy(&tidy).unwrap_or_else(|e| TidyResult {
             at: now(),
             ok: false,
@@ -367,8 +422,13 @@ fn notify(j: &jobs::Job) -> Value {
     } else {
         "reminder"
     };
-    json!({"event": "notify", "id": j.id, "kind": kind, "how": j.how, "late": j.late,
-        "due_at": j.due_at, "text": j.text})
+    let mut v = json!({"event": "notify", "id": j.id, "kind": kind, "how": j.how, "late": j.late,
+        "due_at": j.due_at, "text": j.text});
+    if !j.to().is_empty() {
+        v["to"] = json!(j.to());
+        v["room"] = json!(j.room);
+    }
+    v
 }
 
 /// Inside the window that opens at `start` (minutes after midnight) and lasts `len` minutes:

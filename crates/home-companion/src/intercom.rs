@@ -25,14 +25,18 @@
 //!
 //! The microphone of the called room never opens before someone there accepts.
 
+mod bells;
 mod link;
+mod reminders;
 mod signals;
 mod sound;
 
+pub use bells::{Around, Bell, Bells, Do, FAR_MAX};
 pub use link::{BrainWay, Link, parse_rooms};
+pub use reminders::Reminders;
 pub use signals::{
-    Action, EVENT, Peer, REGISTRY_EVENTS, Signal, moves_rooms, parse_ask, parse_signal,
-    result_request, rooms_changed,
+    Action, EVENT, Peer, REGISTRY_EVENTS, Signal, moves_rooms, parse_ask, parse_far_timer,
+    parse_reminder, parse_signal, result_request, rooms_changed, timer_result,
 };
 pub use sound::{begins_with_chime, chime, hear, levels, prepare};
 use std::path::PathBuf;
@@ -130,6 +134,12 @@ pub enum Shown {
     /// The other room speaks, or is about to.
     Theirs,
     Ended,
+    /// Something rings in the other room ([`Bells`]).
+    FarBell {
+        /// The timer was asked for from this device.
+        asked: bool,
+        stopping: bool,
+    },
 }
 
 impl Shown {
@@ -149,6 +159,7 @@ impl Shown {
             | Shown::Failed(_)
             | Shown::Message { .. }
             | Shown::MissedCall
+            | Shown::FarBell { .. }
             | Shown::Ended => false,
         }
     }
@@ -158,6 +169,8 @@ impl Shown {
 pub struct View {
     pub shown: Shown,
     pub name: String,
+    /// The name of the timer that rings there.
+    pub what: String,
 }
 
 /// What the core does for the intercom.
@@ -468,6 +481,7 @@ impl Intercom {
             view: View {
                 shown,
                 name: name.to_string(),
+                what: String::new(),
             },
             until: now + for_,
         });
@@ -509,6 +523,7 @@ impl Intercom {
             Some(View {
                 shown,
                 name: name.to_string(),
+                what: String::new(),
             })
         };
         let listening = self.listening;
@@ -1142,6 +1157,24 @@ pub enum Cmd {
     AskRooms { now: bool },
     /// The widget's buttons.
     Press(Press),
+    /// The brain's `timer` event for another room; `timer.result` goes back with this id.
+    Timer {
+        id: i64,
+        to: Vec<String>,
+        seconds: u64,
+        name: Option<String>,
+    },
+    /// A due reminder of this device's brain, for another room.
+    Remind {
+        job: i64,
+        to: Vec<String>,
+        text: String,
+        due: i64,
+    },
+    /// The card of another room's bell was not shown: it is night, or the screen is off on purpose.
+    FarUnseen,
+    /// A reminder of another room shown here ([`Do::Show`]) was answered: OK, or `later`.
+    Reminded { key: String, later: bool },
 }
 
 /// A button of the widget (ui/intercom_view.rs); a room by its name.

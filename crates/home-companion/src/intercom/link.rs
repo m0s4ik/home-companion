@@ -77,9 +77,11 @@ impl BrainWay {
         let asks = on.clone();
         let (ask_rooms, rooms_asked) = std::sync::mpsc::channel::<bool>();
         let changed = ask_rooms.clone();
-        crate::brain_link::subscribe_only(socket.clone(), &["intercom"], move |v| {
+        crate::brain_link::subscribe_only(socket.clone(), &["intercom", "timer"], move |v| {
             if let Some((id, action, to)) = parse_ask(&v) {
                 asks(Cmd::Ask { id, action, to });
+            } else if let Some(timer) = parse_far_timer(&v) {
+                asks(timer);
             } else if rooms_changed(&v) {
                 let _ = changed.send(true);
             }

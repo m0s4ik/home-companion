@@ -305,6 +305,8 @@ struct Desk {
     music: Option<MusicView>,
     /// Reminder cards from home-companion-brain (id, title, text), oldest first; the first is on the home.
     reminders: Vec<(i64, String, String)>,
+    /// Those of `reminders` that another room asked to show, with the key its answer goes by.
+    far_reminders: Vec<(i64, String)>,
     /// The due reminder shown full screen (one of `reminders`), until OK or "in 10 min"
     /// (sounding again every NOTICE_AGAIN).
     notice: Option<Notice>,
@@ -382,6 +384,8 @@ pub struct Ui<S: Screen> {
     /// and whether the volume keys took that away until morning.
     voice_offset: Cell<i8>,
     night_cap: Cell<u8>,
+    /// Settings → Language and voice → Memory.
+    memory: Cell<bool>,
     cap_lifted: Cell<bool>,
     /// The next alarm as Home Assistant is told of it, again at every connection.
     next_alarm: RefCell<Option<serde_json::Value>>,
@@ -674,6 +678,7 @@ impl<S: Screen> Ui<S> {
         let night = settings.as_ref().map_or((true, 23, 7), Settings::night);
         let voice_offset = settings.as_ref().map_or(0, Settings::voice_offset);
         let night_cap = settings.as_ref().map_or(0, Settings::night_cap);
+        let memory = settings.as_ref().is_none_or(Settings::memory);
         let compact = match &opts.demo {
             Some(d) => d.compact,
             None => settings.as_ref().is_some_and(Settings::home_compact),
@@ -772,6 +777,7 @@ impl<S: Screen> Ui<S> {
             volume: Cell::new(0),
             voice_offset: Cell::new(voice_offset),
             night_cap: Cell::new(night_cap),
+            memory: Cell::new(memory),
             cap_lifted: Cell::new(false),
             next_alarm: RefCell::new(None),
             cards_slots: Cell::new(0),
@@ -1427,6 +1433,13 @@ impl<S: Screen> Ui<S> {
                     .apply(crate::ha::events::CardEvent::Show(card), Instant::now());
                 self.refresh_home();
             }
+            UiCommand::FarReminder {
+                key,
+                room,
+                text,
+                ago,
+            } => self.far_reminder(key, &room, text, ago),
+            UiCommand::FarReminderOver(key) => self.far_reminder_over(&key),
             UiCommand::Messages(rows) => {
                 self.desk.borrow_mut().ringing = rows;
                 self.refresh_ringing();
@@ -1490,6 +1503,7 @@ impl<S: Screen> Ui<S> {
                 log::info!(event = "reminder_notice"; "reminder: stop word, as its OK");
                 self.notice_done(false);
             }
+            UiCommand::ReminderOver(id) => self.reminder_over(id),
             UiCommand::AudioDown => {
                 self.audio_down.set(true);
                 self.refresh_home();
@@ -1598,8 +1612,20 @@ impl<S: Screen> Ui<S> {
 
     // ---- the shopping list --------------------------------------------------------------------
 
-    /// The intercom's window; it wakes the screen, whatever it was doing.
+    /// The intercom's window; it wakes the screen, whatever it was doing. But what rings in
+    /// another room lights no screen up in the night, nor one put to sleep on purpose: no card
+    /// then, or without waking it if the timer was asked for from here.
     fn show_intercom(&self, v: Option<&crate::intercom::View>) {
+        use crate::intercom::{Cmd, Shown};
+        let dark = self.desk.borrow().night_now || self.panel.borrow().keys_asleep;
+        let v = v.filter(|v| {
+            let unseen = dark && matches!(v.shown, Shown::FarBell { asked: false, .. });
+            if unseen {
+                self.send(UiEvent::Intercom(Cmd::FarUnseen));
+            }
+            !unseen
+        });
+        let far = v.is_some_and(|v| matches!(v.shown, Shown::FarBell { .. }));
         self.intercom_live.set(v.is_some_and(|v| v.shown.live()));
         self.intercom_window.set(v.is_some());
         let Some(v) = v else {
@@ -1607,11 +1633,13 @@ impl<S: Screen> Ui<S> {
             self.sync_remote();
             return;
         };
-        let w = super::IntercomWindow::of(v, &self.locale.borrow());
+        let w = super::IntercomWindow::of(v, &self.locale.borrow(), &self.character_name());
         self.screen.set_intercom(Some(&w));
         self.sync_remote();
-        self.motion.borrow_mut().awake.end_sleep();
-        self.wake(WakeSource::Conversation);
+        if !(far && self.panel.borrow().keys_asleep) {
+            self.motion.borrow_mut().awake.end_sleep();
+            self.wake(WakeSource::Conversation);
+        }
         self.screen.set_control_open(false);
     }
 

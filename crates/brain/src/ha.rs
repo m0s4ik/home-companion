@@ -589,6 +589,9 @@ pub struct Entity {
     /// members of the groups among them, the speakers playing together with it. "" = something
     /// in no area, or a group that does not say what is in it.
     pub reach: Vec<String>,
+    /// What a group holds, groups inside groups included, as the gates read it: (entity id,
+    /// device class, names).
+    pub holds: Vec<(String, String, String)>,
 }
 
 impl Entity {
@@ -809,6 +812,38 @@ pub fn entities_from(
         }
         areas
     };
+    // The members of a group, for the gates (each looked at once, as above).
+    let holds = |id: &str, attrs: &Value| -> Vec<(String, String, String)> {
+        let inner = |id: &str, attrs: &Value| -> Vec<String> {
+            let list = attrs.get("entity_id").and_then(Value::as_array);
+            let list = list.filter(|_| ::safety::is_group(id)).into_iter().flatten();
+            list.filter_map(Value::as_str).map(str::to_string).collect()
+        };
+        let mut todo = inner(id, attrs);
+        let mut out: Vec<(String, String, String)> = Vec::new();
+        while let Some(m) = todo.pop() {
+            if m == id || out.iter().any(|(known, ..)| *known == m) {
+                continue;
+            }
+            let attrs = states
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|s| s.get("entity_id").and_then(Value::as_str) == Some(m.as_str()))
+                .and_then(|s| s.get("attributes"))
+                .unwrap_or(&Value::Null);
+            todo.extend(inner(&m, attrs));
+            let text = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").to_string();
+            let device = text(reg(&m).and_then(|r| r.get("di")));
+            let names = [
+                text(attrs.get("friendly_name")),
+                text(reg(&m).and_then(|r| r.get("en"))),
+                device_name(&device).unwrap_or_default(),
+            ];
+            out.push((m, text(attrs.get("device_class")), names.join(" ")));
+        }
+        out
+    };
     let mut out: Vec<Entity> = states
         .as_array()
         .into_iter()
@@ -872,6 +907,7 @@ pub fn entities_from(
                     })
                     .unwrap_or_default(),
                 reach: reach(id, &attrs),
+                holds: holds(id, &attrs),
             })
         })
         .collect();

@@ -1632,7 +1632,7 @@ function soundsBlock(c) {
 // an address by hand. Listen plays on the device, never in this browser: the body has the
 // station; the page sends its ref (an address only when typed here).
 
-const RD = { hand: false, url: '', name: '', last: '', refused: null };
+const RD = { hand: false, url: '', name: '', last: '', refused: null, feed: '' };
 
 function radioState() { return (D.widgets && D.widgets.radio) || { status: null, favourites: [], limits: {} }; }
 
@@ -1643,7 +1643,7 @@ function sounding(ref) {
 }
 
 // What the poll compares: what plays and the favourites (a refused change puts them right).
-function radioSeen(r) { return JSON.stringify([r.status, (r.favourites || []).map(s => s.ref)]); }
+function radioSeen(r) { return JSON.stringify([r.status, (r.favourites || []).map(s => s.ref), r.news]); }
 
 function tookRadio(r) {
   if (!r || !r.ok) return false;
@@ -1808,6 +1808,65 @@ function radioBlock(c) {
   }
   c.append(hand);
   c.append(help('panel_radio_src'));
+  newsBlock(c, R);
+}
+
+// The news: the newest bulletin of a podcast feed, one of the body's or an address typed here.
+function newsBlock(c, R) {
+  const N = R.news;
+  if (!N) return;
+  const set = async (body, b) => {
+    b.disabled = true;
+    const r = await api('/api/radio/news_set', body);
+    b.disabled = false;
+    if (!tookRadio(r)) { toast(errorText(r.error), true); return; }
+    if (body.url) RD.feed = '';
+    radioSoon();
+    toast(t('panel_saved'));
+    render(true);
+  };
+  c.append(label(t('panel_news'), 'news-source'));
+  const line = el('div', 'newsrow');
+  const s = el('select');
+  s.id = 'news-source';
+  if (!N.source) s.append(el('option', null, t('panel_news_choose')));
+  for (const x of N.list) {
+    const o = el('option', null, x.name + ' · ' + x.detail);
+    o.value = x.key;
+    o.selected = x.on;
+    s.append(o);
+  }
+  s.addEventListener('change', () => { if (s.value.includes(':')) set({ source: s.value }, s); });
+  const play = button('btn quiet', t(N.on ? 'panel_radio_stop' : 'panel_radio_listen'), async () => {
+    if (N.on) { radioStop(); return; }
+    play.disabled = true;
+    const r = await api('/api/radio/news', {});
+    play.disabled = false;
+    if (!tookRadio(r)) { toast(errorText(r.error), true); return; }
+    toast(t('panel_news_starting'));
+    radioSoon();
+    render(true);
+  }, N.on ? 'stopc' : 'play');
+  play.id = 'news-play';
+  if (!N.source) play.disabled = true;
+  line.append(s, play);
+  const form = el('form', 'handform');
+  const u = el('input');
+  u.type = 'url';
+  u.id = 'news-url';
+  u.maxLength = R.limits.url || 512;
+  u.placeholder = 'https://';
+  u.autocomplete = 'off';
+  u.spellcheck = false;
+  u.value = RD.feed;
+  u.addEventListener('input', () => { RD.feed = u.value; });
+  const use = button('btn quiet', t('panel_news_use'), null, 'ok');
+  use.type = 'submit';
+  form.addEventListener('submit', ev => { ev.preventDefault(); if (u.value.trim()) set({ url: u.value.trim() }, use); else u.focus(); });
+  const bar = el('div', 'bar');
+  bar.append(use);
+  form.append(label(t('panel_news_address'), 'news-url'), u, bar);
+  c.append(line, form, help('panel_news_help'));
 }
 
 // What plays, asked every 3 s while the radio's editor is open (and sooner after Listen or

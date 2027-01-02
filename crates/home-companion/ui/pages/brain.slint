@@ -284,7 +284,9 @@ export component ToCheckPage inherits Rectangle {
 
 // Memories (home-companion-brain): what Alfred heard once, to confirm (Right / Wrong), then what he
 // knows (in the order the assistant reads it, each deletable); "Dimentica tutto" in the action band.
+// With the memory off only that it is: what is stored can still be forgotten.
 export component MemoriesPage inherits Rectangle {
+    property <bool> on: BrainState.memories-off == "";
     PageHeader {
         x: Grid.col-x;
         y: Grid.header-y;
@@ -303,16 +305,28 @@ export component MemoriesPage inherits Rectangle {
         mem-col := VerticalLayout {
             alignment: start;
             spacing: 8px;
-            Text {
+            if !root.on: Text {
+                text: BrainState.memories-off;
+                font-size: Fit.text(28px);
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            if !root.on: Text {
+                text: AppState.t.memory-switch-help;
+                font-size: Fit.text(24px);
+                color: Theme.text-3;
+                wrap: word-wrap;
+            }
+            if root.on: Text {
                 text: BrainState.memories-status;
                 font-size: Fit.text(20px);
                 color: Theme.text-3;
                 wrap: word-wrap;
             }
-            if BrainState.confirm-rows.length > 0: SectionTitle {
+            if root.on && BrainState.confirm-rows.length > 0: SectionTitle {
                 text: AppState.t.memories-confirm;
             }
-            for m in BrainState.confirm-rows: ConfirmRow {
+            for m in root.on ? BrainState.confirm-rows : []: ConfirmRow {
                 text: m.text;
                 detail: m.date;
                 right: AppState.t.memories-right;
@@ -324,16 +338,16 @@ export component MemoriesPage inherits Rectangle {
                     BrainState.memory-delete(m.id);
                 }
             }
-            if BrainState.memory-rows.length > 0: SectionTitle {
+            if root.on && BrainState.memory-rows.length > 0: SectionTitle {
                 text: AppState.t.memories-about;
             }
-            if BrainState.memory-rows.length > 0 && BrainState.memories-sent != "": Text {
+            if root.on && BrainState.memory-rows.length > 0 && BrainState.memories-sent != "": Text {
                 text: BrainState.memories-sent;
                 font-size: Fit.text(20px);
                 color: Theme.text-3;
                 wrap: word-wrap;
             }
-            for m in BrainState.memory-rows: DeletableRow {
+            for m in root.on ? BrainState.memory-rows : []: DeletableRow {
                 text: m.text;
                 detail: m.date;
                 dim: m.dim;
@@ -342,13 +356,13 @@ export component MemoriesPage inherits Rectangle {
                     BrainState.memory-delete(m.id);
                 }
             }
-            if BrainState.memory-rows.length > 0 && BrainState.memories-more != "": Text {
+            if root.on && BrainState.memory-rows.length > 0 && BrainState.memories-more != "": Text {
                 text: BrainState.memories-more;
                 font-size: Fit.text(20px);
                 color: Theme.text-3;
                 wrap: word-wrap;
             }
-            if BrainState.brain-present && BrainState.memory-rows.length == 0 && BrainState.confirm-rows.length == 0: Text {
+            if root.on && BrainState.brain-present && BrainState.memory-rows.length == 0 && BrainState.confirm-rows.length == 0: Text {
                 height: 120px;
                 text: AppState.t.memories-empty;
                 font-size: Fit.text(24px);

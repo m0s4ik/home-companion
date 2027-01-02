@@ -68,6 +68,9 @@ export global SettingsState {
     in property <int> wake-step: 0;
     // Settings → the sound that says he listens: 0 always, 1 automatic, 2 never.
     in property <int> listen-step: 1;
+    // Settings → Language and voice → Memory: he learns from conversations and remembers.
+    in property <bool> memory-on: true;
+    callback memory-toggled(bool);
     // Settings → Language and voice → Conversation mode: he listens again after every spoken answer.
     in property <bool> conversation-mode: false;
     // … and how many times in a row before the wake word is needed again.

@@ -49,6 +49,12 @@ pub fn acts_anywhere(entity_id: &str) -> bool {
     ANYWHERE_DOMAINS.contains(&domain)
 }
 
+/// The entities in this one's `entity_id` attribute are its members: what is done to it is done
+/// to them. A scene's are only what it sets, each in its own way.
+pub fn is_group(entity_id: &str) -> bool {
+    !entity_id.starts_with("scene.")
+}
+
 /// The words of a domain, as beginnings of words.
 fn domain_words(domain: &str) -> &'static [&'static str] {
     match domain {

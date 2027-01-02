@@ -424,6 +424,7 @@ export component WidgetPanel inherits Rectangle {
     // 193 x 130; one line: row 0, 88 px tall). A tile's tap and level go out with its id.
     in property <[BoardTileData]> tiles;
     callback tile-tapped(int);
+    callback tile-held(int);
     callback tile-level(int, int, bool);
     // "radio": the station on (initials `left`, name `text`, subtitle `right`, state `note`:
     // "playing", "paused", "connecting", "failed"), shown while one is on; `rows` are then the
@@ -595,6 +596,9 @@ export component WidgetPanel inherits Rectangle {
             line: root.line;
             tapped(id) => {
                 root.tile-tapped(id);
+            }
+            held(id) => {
+                root.tile-held(id);
             }
             level-changed(id, v, done) => {
                 root.tile-level(id, v, done);

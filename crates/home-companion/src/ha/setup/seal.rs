@@ -16,7 +16,8 @@
 //! - the body's pipeline on that agent, Home Assistant's local commands off;
 //! - the satellite connected and on that pipeline, and no other satellite of the same name on
 //!   another one (the last integration that connects gets the voice);
-//! - the MCP integration working.
+//! - the MCP integration working;
+//! - no other assistant chosen for the device on the screen.
 //!
 //! What cannot be read is not sealed. The outcome is kept in the setup's state and holds until
 //! the next check: at start and once a day, after every repair, whenever the screen's page asks
@@ -65,6 +66,8 @@ pub enum Gap {
     Satellite,
     /// Another satellite of the same name uses another pipeline.
     Namesake,
+    /// The user chose another assistant for the device on the screen ([`super::other`]).
+    OtherAssistant,
     /// Not checked yet, or Home Assistant could not be read; also a reason written by a later
     /// version.
     #[serde(other)]
@@ -73,7 +76,7 @@ pub enum Gap {
 
 impl Gap {
     /// Every one, for the words' test.
-    pub const ALL: [Gap; 11] = [
+    pub const ALL: [Gap; 12] = [
         Gap::Unchecked,
         Gap::NoAi,
         Gap::Agent,
@@ -85,6 +88,7 @@ impl Gap {
         Gap::NotConnected,
         Gap::Satellite,
         Gap::Namesake,
+        Gap::OtherAssistant,
     ];
 
     /// The locale key of its sentence, for the adult at the screen (`{name}` = the character's).
@@ -101,6 +105,7 @@ impl Gap {
             Gap::NotConnected => "seal_not_connected",
             Gap::Satellite => "seal_satellite",
             Gap::Namesake => "seal_namesake",
+            Gap::OtherAssistant => "seal_other_assistant",
         }
     }
 }
@@ -164,6 +169,9 @@ pub(super) fn sealed(
     body: &Body,
     settings: Option<&Value>,
 ) -> Seal {
+    if body.other() {
+        return Seal::of(vec![Gap::OtherAssistant]);
+    }
     let ok = |id: &str| rows.iter().any(|r| r.id == id && r.level == Level::Ok);
     let mut gaps = Vec::new();
 
@@ -230,7 +238,7 @@ pub(super) fn explain(rows: &mut [Row], seal: &Seal) {
             }
             Gap::Pipeline | Gap::LocalCommands => "pipeline",
             Gap::NotConnected => "wyoming",
-            Gap::Satellite | Gap::Namesake => "satellite",
+            Gap::Satellite | Gap::Namesake | Gap::OtherAssistant => "satellite",
         };
         let Some(r) = rows.iter_mut().find(|r| r.id == id) else {
             continue;

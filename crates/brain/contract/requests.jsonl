@@ -1,6 +1,6 @@
 {"cmd":"confirm.answer","id":42,"yes":true,"via":"screen"}
 {"cmd":"control.undo","id":41}
-{"cmd":"ha.token","token":"t","expires_at":1794150000,"url":"http://ha.example:8123","satellite_entity":"assist_satellite.x","allow":["192.0.2.10"],"language":"it","lists":["todo.shopping","todo.bring_home"],"calendars":[],"name":"Alfred Kitchen"}
+{"cmd":"ha.token","token":"t","expires_at":1794150000,"url":"http://ha.example:8123","satellite_entity":"assist_satellite.x","allow":["192.0.2.10"],"language":"it","lists":["todo.shopping","todo.bring_home"],"calendars":[],"name":"Alfred Kitchen","memory":true}
 {"cmd":"turn","id":7,"text":"Close the living room blind.","answers":null}
 {"cmd":"turn","id":8,"text":"sì","answers":42}
 {"cmd":"turn.end","id":7,"said":"Done."}
@@ -30,3 +30,8 @@
 {"cmd":"alarms.result","id":17,"result":{"date":"2027-01-16","done":"skipped","time":"07:00"}}
 {"cmd":"briefing.now","id":23,"weather":"weather.home"}
 {"cmd":"briefing.done"}
+{"cmd":"ha.token","token":"t","expires_at":1794150000,"url":"http://ha.example:8123","satellite_entity":"assist_satellite.x","allow":["192.0.2.10"],"language":"it","lists":["todo.shopping","todo.bring_home"],"calendars":[],"name":"Alfred Kitchen","memory":false}
+{"cmd":"timer.result","id":31,"result":{"set":"there"}}
+{"cmd":"intercom.signal","kind":"timer","call":"9f2c41d07be6a853","to":["assist_satellite.kitchen"],"why":"","seconds":600,"text":"Pasta"}
+{"cmd":"job.here","id":5}
+{"cmd":"ha.token","token":"t","expires_at":1794150000,"url":"http://ha.example:8123","satellite_entity":"assist_satellite.x","allow":["192.0.2.10"],"language":"it","lists":["todo.shopping","todo.bring_home"],"calendars":[],"name":"Alfred Kitchen","memory":true,"own_agent":false}

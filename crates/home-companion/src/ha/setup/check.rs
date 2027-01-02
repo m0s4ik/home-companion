@@ -377,6 +377,8 @@ pub fn check_all(
 pub(super) struct AgentCache {
     pub(super) settings: Option<Value>,
     model: Option<model::Model>,
+    /// The settings of the agent of another assistant ([`other`]).
+    other: Option<Value>,
 }
 
 pub(super) fn rows_of(
@@ -446,7 +448,7 @@ pub(super) fn rows_of(
     }
 
     // The AI and the agent.
-    let ai = find_ai(seen, st, &body.choice.ai);
+    let ai = other::ai(seen, st, body).or_else(|| find_ai(seen, st, &body.choice.ai));
     rows.push(match ai {
         None => Row::new("ai", Level::Skipped, "none"),
         Some(e) if entry_state(e) != "loaded" => Row::new("ai", Level::Bad, "not_loaded")
@@ -455,10 +457,12 @@ pub(super) fn rows_of(
         Some(e) => Row::new("ai", Level::Ok, "ok").arg("ai", s(e, "title")),
     });
     let agent = agent_of(seen, st, body);
-    rows.push(match (ai, &agent) {
-        (None, _) => Row::new("agent", Level::Skipped, "no_ai"),
-        (Some(_), None) => Row::new("agent", Level::Bad, "missing"),
-        (Some(e), Some(entity)) => {
+    let other = (body.other()).then(|| other::rows(api, seen, st, body, &mut cache.other));
+    rows.push(match (&other, ai, &agent) {
+        (Some([row, _]), ..) => row.clone(),
+        (_, None, _) => Row::new("agent", Level::Skipped, "no_ai"),
+        (_, Some(_), None) => Row::new("agent", Level::Bad, "missing"),
+        (_, Some(e), Some(entity)) => {
             if cache.settings.is_none()
                 && let Ok((settings, model)) =
                     model::read(api, s(e, "entry_id"), &st.agent_sub, false)
@@ -503,10 +507,11 @@ pub(super) fn rows_of(
 
     // The pipeline.
     let want_agent = agent.clone().unwrap_or_else(|| DEFAULT_AGENT.to_string());
-    let pipeline = seen.pipeline(&st.pipeline);
-    rows.push(match pipeline {
-        None => Row::new("pipeline", Level::Bad, "missing"),
-        Some(p) => {
+    let pipeline = other::in_use(seen, st, body);
+    rows.push(match (other, pipeline) {
+        (Some([_, row]), _) => row,
+        (_, None) => Row::new("pipeline", Level::Bad, "missing"),
+        (_, Some(p)) => {
             let engine = s(p, "conversation_engine");
             let engine_exists = engine == DEFAULT_AGENT || seen.state(engine).is_some();
             let names = |id: &str| {
@@ -546,7 +551,7 @@ pub(super) fn rows_of(
             .as_deref()
             .filter(|_| hears)
             .and_then(|w| seen.entity_of(w, suffix));
-        rows.push(match sel {
+        let row = match sel {
             None => Row::new(id, Level::Unknown, "no_satellite"),
             Some(sel) => {
                 let now = seen.current(&sel);
@@ -584,6 +589,11 @@ pub(super) fn rows_of(
                     }
                 }
             }
+        };
+        rows.push(if id == "satellite" && body.other() {
+            other::satellite_row(row, seen, st, body)
+        } else {
+            row
         });
     }
 
@@ -603,6 +613,9 @@ pub(super) fn rows_of(
                 .map(String::from)
         });
     rows.push(match preferred.or(first_task) {
+        _ if brain.as_ref().is_some_and(|b| !b.memory) => {
+            Row::new("ai_task", Level::Skipped, "off")
+        }
         Some(t) => Row::new("ai_task", Level::Ok, "ok").arg("entity", seen.friendly(&t)),
         None => Row::new("ai_task", Level::Skipped, "none"),
     });

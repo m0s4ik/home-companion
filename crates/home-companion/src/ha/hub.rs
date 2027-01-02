@@ -347,12 +347,14 @@ pub fn check_call(
     let st = states.by_id.get(entity_id);
     let (class, name) = st.map_or(("", ""), |s| (s.device_class.as_str(), s.name.as_str()));
     if gates.entity_gate(entity_id, class, name) == safety::Gate::Never
+        || st.is_some_and(|s| s.barred)
         || gates.never_domains.iter().any(|d| d == domain)
     {
         return Err(format!("{entity_id} is never controlled"));
     }
     let named = format!("{domain}.{service}");
-    if !crate::ui::board::allowed(domain, service)
+    let listed = crate::ui::board::allowed(domain, service, entity_id);
+    if !listed
         && !want
             .advanced
             .iter()
@@ -360,9 +362,7 @@ pub fn check_call(
     {
         return Err(format!("{named} is not allowed"));
     }
-    if !crate::ui::board::allowed(domain, service)
-        && let Some(why) = crate::ui::board::advanced_problem(entity_id, &named)
-    {
+    if !listed && let Some(why) = crate::ui::board::advanced_problem(entity_id, &named) {
         return Err(why);
     }
     if !data.is_object() {
@@ -837,8 +837,9 @@ fn session(
                 {
                     wd.catalog_id = None;
                     wd.catalog_at = Some(Instant::now());
-                    match super::widgets::parse_catalog(&t) {
-                        Ok(c) => {
+                    match super::widgets::read_catalog(&t) {
+                        Ok((c, barred)) => {
+                            wd.barred = barred;
                             log::info!(event = "ha_widgets", entities = c.len(); "widget: {} entities it may show", c.len());
                             wd.catalog = Some(c.clone());
                             if tx.send(HubMsg::Catalog(c)).is_err()
@@ -1037,6 +1038,8 @@ fn message_id(text: &str) -> Option<u64> {
 #[derive(Default)]
 struct WidgetSide {
     catalog: Option<Vec<super::widgets::Entity>>,
+    /// What the catalogue says is never controlled (groups of such things too).
+    barred: std::collections::HashSet<String>,
     catalog_id: Option<u64>,
     catalog_at: Option<Instant>,
     /// The catalogue's answer was too big: not asked again before then.
@@ -1190,6 +1193,7 @@ impl WidgetSide {
 
     /// The data as it is now, to be sent when it changed.
     fn publish(&mut self, want: &super::widgets::Want) {
+        self.states.bar_groups(&self.barred);
         let data = super::widgets::view(want, self.catalog.as_deref().unwrap_or(&[]), &self.states);
         if self.told.as_ref() != Some(&data) {
             self.pending = Some(data);

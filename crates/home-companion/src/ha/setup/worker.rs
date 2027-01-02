@@ -15,6 +15,7 @@ pub enum SetupCmd {
     /// "Repair" on a row.
     RepairRow(String),
     /// A choice on the screen: its kind ("ai", "stt", "tts") and what was picked; then a repair.
+    /// "assistant": before the first setup only kept, for it to find.
     /// "room": only the room ([`choose_room`]), no repair; "model": only the agent's model
     /// ([`model`]), then a check.
     Choose(String, String),
@@ -26,6 +27,8 @@ pub enum SetupCmd {
     Usage,
     /// The body's own satellite may have another name ([`follow_satellite`]); quiet too.
     Satellite,
+    /// The memory was switched on or off ([`follow_tools`]): the brain has other tools; quiet too.
+    Tools,
     /// Whether the voice is sealed, now ([`Setup::check_seal`]): a check, and its outcome there.
     CheckSeal(SealTo),
     /// A repair up to a sealed voice ([`Setup::repair_seal`]), and the outcome there.
@@ -41,7 +44,7 @@ pub enum SetupEvent {
     Busy(bool),
     Rows(Vec<Row>),
     /// What may be chosen on the screen, and what is in use.
-    Choices(Choices),
+    Choices(Box<Choices>),
     /// A run ended badly: the locale key of the reason, and its error.
     Failed(String),
     /// After a check by itself: something needs the user (a home card).
@@ -165,7 +168,7 @@ fn send_choices(cfg: &SetupConfig, ev: &Sender<SetupEvent>, c: Choices) {
     {
         log::warn!(event = "ha_setup"; "{}: {e}", super::super::tts::TARGET_FILE);
     }
-    let _ = ev.send(SetupEvent::Choices(c));
+    let _ = ev.send(SetupEvent::Choices(Box::new(c)));
 }
 
 /// A check's outcome told to the core, and kept.
@@ -198,6 +201,10 @@ pub(super) struct ByItself {
     again: seal::Again,
     /// The next try of what waits to be written into the agent.
     agent: seal::Again,
+    /// The memory was switched on or off and Home Assistant has not read the tools since; the next
+    /// try.
+    pub(super) tools_late: bool,
+    tools: seal::Again,
 }
 
 impl ByItself {
@@ -212,6 +219,8 @@ impl ByItself {
             last: None,
             again: Default::default(),
             agent: Default::default(),
+            tools_late: false,
+            tools: Default::default(),
         }
     }
 
@@ -254,6 +263,9 @@ impl ByItself {
         let waits = !st.agent_waits.is_empty();
         if self.agent.due(!waits, away, now) && waits && st.configured && cfg.auth.has_token() {
             try_agent_again(cfg, st);
+        }
+        if self.tools.due(!self.tools_late, away, now) && self.tools_late {
+            self.tools_late = !tools_again(cfg, st, Duration::ZERO);
         }
         if !st.room_locked {
             return;
@@ -315,6 +327,11 @@ pub(super) fn run(
             }
             continue;
         }
+        if cmd == SetupCmd::Tools {
+            // The switch goes to the brain at once (brain_link::feed_ha_token).
+            by_itself.tools_late = !tools_again(&cfg, &mut st, Duration::from_secs(3));
+            continue;
+        }
         let _ = ev.send(SetupEvent::Started(cmd.clone()));
         if ev.send(SetupEvent::Busy(true)).is_err() {
             return;
@@ -363,8 +380,20 @@ pub(super) fn run(
                     let _ = ev.send(if renamed {
                         SetupEvent::Renamed(new_name(&body.name, &before, &cfg.settings))
                     } else {
-                        SetupEvent::Choices(choices(&mut api, &st, &body)?)
+                        SetupEvent::Choices(Box::new(choices(&mut api, &st, &body)?))
                     });
+                }
+                SetupCmd::Choose(kind, id)
+                    if kind == "assistant" && (st.room_locked || !st.configured) =>
+                {
+                    if st.room_locked {
+                        log::warn!(event = "ha_setup"; "only its own room: no other assistant");
+                    } else {
+                        choose(&mut api, &mut st, &mut body.choice, kind, id)?;
+                        cfg.settings.save_assistant(&body.choice);
+                        let _ = st.save(&cfg.state_file);
+                    }
+                    send_choices(&cfg, &ev, choices(&mut api, &st, &body)?);
                 }
                 SetupCmd::Models => match choices_asked(&mut api, &st, &body, true) {
                     Ok(c) => send_choices(&cfg, &ev, c),
@@ -403,6 +432,11 @@ pub(super) fn run(
                         SetupCmd::RepairSeal(_) => Scope::Seal,
                         _ => Scope::Missing,
                     };
+                    if other::back_to_own(&mut st, &mut body.choice, &scope) {
+                        cfg.settings.save_assistant(&body.choice);
+                        let _ = st.save(&cfg.state_file);
+                        log::info!(event = "ha_setup"; "only its own room: back to the body's assistant");
+                    }
                     let ev2 = ev.clone();
                     let mut progress = move |rows: &[Row]| {
                         let _ = ev2.send(SetupEvent::Rows(rows.to_vec()));
@@ -435,7 +469,7 @@ pub(super) fn run(
                     }
                 }
                 // Answered above, without "busy".
-                SetupCmd::Usage | SetupCmd::Satellite => {}
+                SetupCmd::Usage | SetupCmd::Satellite | SetupCmd::Tools => {}
                 SetupCmd::Unlink => {
                     // The satellite goes back to the assistant it had before.
                     conclude(&cfg, &mut st, &mut unsaved, Seal::default());
@@ -447,6 +481,7 @@ pub(super) fn run(
                     if let Some(dir) = cfg.state_file.parent() {
                         let _ = super::super::tts::TtsTarget::publish(dir, None);
                     }
+                    cfg.settings.forget_assistant();
                     cfg.auth.unlink();
                     let _ = ev.send(SetupEvent::Unlinked);
                 }
@@ -465,7 +500,12 @@ pub(super) fn run(
             let _ = ev.send(SetupEvent::Failed(format!("{key}\u{1f}{e}")));
             if cmd == SetupCmd::Unlink {
                 // Home Assistant away: the link goes anyway (what was made stays, listed in
-                // the log), so the user is never stuck.
+                // the log), so the user is never stuck. The tools' entry stays too, so an
+                // assistant that has them still works.
+                if st.tools_given.iter().any(|g| !g.api.is_empty()) {
+                    log::warn!(event = "ha_setup"; "unlink: an assistant of the user's keeps the body's tools");
+                }
+                cfg.settings.forget_assistant();
                 cfg.auth.unlink();
                 let _ = ev.send(SetupEvent::Unlinked);
             }
@@ -552,6 +592,68 @@ fn check_again(cfg: &SetupConfig, st: &mut State, unsaved: &mut Unsaved, ev: &Se
     }
 }
 
+/// What the brain says once it has the memory as the settings do; after `most` whatever it says.
+pub(super) fn brain_with_memory(brain: BrainFn, on: bool, most: Duration) -> Option<BrainInfo> {
+    let until = Instant::now() + most;
+    loop {
+        let info = brain();
+        if info.as_ref().is_some_and(|b| b.memory == on) || Instant::now() >= until {
+            return info;
+        }
+        std::thread::sleep(Duration::from_millis(200).min(most));
+    }
+}
+
+/// After the memory's switch: Home Assistant reads the tools again once the brain has changed them
+/// (waited for at most `most`). False: still to be done.
+fn tools_again(cfg: &SetupConfig, st: &mut State, most: Duration) -> bool {
+    if !st.configured || !cfg.auth.is_linked() || st.mcp_entry.is_empty() {
+        return true;
+    }
+    let Some(on) = cfg.settings.for_the_brain().0 else {
+        return true;
+    };
+    let info = brain_with_memory(cfg.brain, on, most);
+    if info.as_ref().is_none_or(|b| b.memory != on) {
+        return false;
+    }
+    match connect(cfg).and_then(|mut api| follow_tools(&mut api, st, &info)) {
+        Ok(changed) => {
+            if changed && let Err(e) = st.save(&cfg.state_file) {
+                log::warn!(event = "ha_setup"; "{}: {e}", cfg.state_file.display());
+            }
+            true
+        }
+        Err(e) => {
+            log::info!(event = "ha_setup"; "the tools: {e}");
+            false
+        }
+    }
+}
+
+/// The brain's tools are not the ones Home Assistant last read: it reads them again. True: `st`
+/// changed.
+pub(super) fn follow_tools(
+    api: &mut dyn Api,
+    st: &mut State,
+    brain: &Option<BrainInfo>,
+) -> Result<bool, String> {
+    let Some(b) = brain else {
+        return Ok(false);
+    };
+    if b.tools_hash.is_empty() || b.tools_hash == st.tools_hash || st.mcp_entry.is_empty() {
+        return Ok(false);
+    }
+    api.rest(
+        "POST",
+        &format!("/api/config/config_entries/entry/{}/reload", st.mcp_entry),
+        None,
+    )?;
+    st.tools_hash = b.tools_hash.clone();
+    log::info!(event = "ha_setup"; "the tools changed: Home Assistant reads them again");
+    Ok(true)
+}
+
 /// The check by itself: at start the tools are read again if they changed; then the rows.
 pub(super) fn background(
     cfg: &SetupConfig,
@@ -565,28 +667,17 @@ pub(super) fn background(
         let body = body_of(cfg)?;
         let mut api = connect(cfg)?;
         learn_addresses(&mut api, st, &cfg.learned);
-        if at_start
-            && let Some(b) = &brain
-            && !b.tools_hash.is_empty()
-            && b.tools_hash != st.tools_hash
-            && !st.mcp_entry.is_empty()
-        {
-            api.rest(
-                "POST",
-                &format!("/api/config/config_entries/entry/{}/reload", st.mcp_entry),
-                None,
-            )?;
-            st.tools_hash = b.tools_hash.clone();
-            log::info!(event = "ha_setup"; "the tools changed: Home Assistant reads them again");
-        }
         if at_start {
+            follow_tools(&mut api, st, &brain)?;
+        }
+        if at_start && !body.other() {
             match refresh_prompt(&mut api, st, &body) {
                 Ok(Step::Waits(server)) => st.wait_for(server),
                 Ok(_) => {}
                 Err(e) => log::warn!(event = "ha_setup"; "agent instructions: {e}"),
             }
         }
-        if at_start && !st.pipeline.is_empty() {
+        if at_start && !st.pipeline.is_empty() && !body.other() {
             match read(&mut api).and_then(|seen| refresh_speech(&mut api, &seen, st, &body)) {
                 Ok(true) => {
                     if let Err(e) = st.save(&cfg.state_file) {
@@ -620,13 +711,23 @@ fn try_agent_again(cfg: &SetupConfig, st: &mut State) {
     let r = body_of(cfg).and_then(|body| {
         let mut api = connect(cfg)?;
         let seen = read(&mut api)?;
-        if agent_of(&seen, st, &body).is_none() {
+        let waits = other::settle(&mut api, &seen, st, &body, false, &save)?;
+        if body.other() {
+            // Nothing else is written: what still waits is kept as it is, and not said again.
+            if waits.is_none() {
+                st.agent_waits.clear();
+            }
+        } else if agent_of(&seen, st, &body).is_none() {
             // Gone meanwhile: a repair makes another, up to date.
             st.agent_waits.clear();
-            save(st);
-            return Ok(());
+        } else {
+            agent_to_date(&mut api, &seen, st, &body, &save)?;
         }
-        agent_to_date(&mut api, &seen, st, &body, &save)
+        if let Some(server) = waits {
+            st.wait_for(server);
+        }
+        save(st);
+        Ok(())
     });
     if let Err(e) = r {
         log::info!(event = "ha_setup"; "agent, still to be written: {e}");

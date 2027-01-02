@@ -295,6 +295,10 @@ impl<S: Screen> Ui<S> {
         let ui = Rc::downgrade(self);
         self.screen.on_ha_pick(move |kind| {
             if let Some(ui) = ui.upgrade() {
+                // "Only its own room" holds only with the character's own assistant.
+                if kind == "assistant" && ui.room_locked() {
+                    return;
+                }
                 let unread = {
                     let mut p = ui.ha_page.borrow_mut();
                     p.picking = kind;
@@ -323,6 +327,8 @@ impl<S: Screen> Ui<S> {
                 if !kind.is_empty() && !same {
                     log::info!(event = "ha_setup"; "{kind} chosen on the screen: {id}");
                     {
+                        let l = ui.locale.borrow();
+                        let own = |k: &str| word(&l, k, &ui.character.name);
                         let mut p = ui.ha_page.borrow_mut();
                         let models = p.choices.model.iter().filter(|_| kind == "model");
                         let name = models
@@ -330,18 +336,18 @@ impl<S: Screen> Ui<S> {
                             .map(|l| (l.id, l.name))
                             .chain(
                                 (p.choices.of(&kind).iter())
-                                    .map(|o| (o.id.clone(), o.name.clone())),
+                                    .map(|o| (o.id.clone(), option_name(o, own))),
                             )
                             .find(|(o, _)| *o == id)
                             .map(|(_, name)| name)
                             .unwrap_or_default();
-                        p.step = word(&ui.locale.borrow(), "ha_step_switch", &ui.character.name)
-                            .replace("{what}", &name);
+                        p.step = own("ha_step_switch").replace("{what}", &name);
                     }
                     // The room is no run of the setup: no pop-up, no "all set". Not kept (Home
                     // Assistant away just then): asked again.
-                    let run = kind != "room";
-                    if !run {
+                    // Nor is the assistant before the setup, which will find it.
+                    let run = kind != "room" && (kind != "assistant" || ui.ha_configured());
+                    if kind == "room" {
                         ui.ha_page.borrow_mut().room_asked = false;
                     }
                     ui.ha_send(SetupCmd::Choose(kind, id), run);
@@ -529,7 +535,7 @@ impl<S: Screen> Ui<S> {
         };
         let line = |r: &Row| crate::ui::HaLine {
             id: r.id.clone(),
-            label: word(&l, &format!("ha_row_{}", r.id), name),
+            label: word(&l, &r.label_key(), name),
             detail: r.detail(|k| word(&l, k, name)),
             level: match r.level {
                 Level::Ok => 0,
@@ -569,7 +575,7 @@ impl<S: Screen> Ui<S> {
                 .iter()
                 .map(|o| {
                     let on = o.id == p.choices.current_of(&p.picking);
-                    (o.id.clone(), o.name.clone(), on)
+                    (o.id.clone(), option_name(o, |k| word(&l, k, name)), on)
                 })
                 .collect();
             self.screen.set_ha_pick(
@@ -613,6 +619,7 @@ impl<S: Screen> Ui<S> {
             configured,
             done: p.done && !p.busy,
             picks,
+            assistant_fixed: self.room_locked(),
             step: p.step.clone(),
             // The pop-up only for what the user asked (a check when the page opens is silent).
             // Not under the notice of a restart.
@@ -723,7 +730,7 @@ impl<S: Screen> Ui<S> {
                             let name = &self.character.name;
                             p.step = format!(
                                 "{} · {}",
-                                word(&l, &format!("ha_row_{}", r.id), name),
+                                word(&l, &r.label_key(), name),
                                 r.detail(|k| word(&l, k, name))
                             );
                         }
@@ -731,7 +738,7 @@ impl<S: Screen> Ui<S> {
                     p.rows = rows;
                 }
                 SetupEvent::Choices(c) => {
-                    let before = std::mem::replace(&mut p.choices, c);
+                    let before = std::mem::replace(&mut p.choices, *c);
                     let same_ai = before.current.ai == p.choices.current.ai;
                     // The list asked once stays while the agent is still on the recommended one.
                     if let (Some(old), Some(m)) = (before.model, &mut p.choices.model)
@@ -827,6 +834,15 @@ impl<S: Screen> Ui<S> {
     }
 }
 
+/// An option's name on the choice page (the character's own assistant has none of its own).
+fn option_name(o: &crate::ha::setup::Pick, text: impl Fn(&str) -> String) -> String {
+    if o.id.is_empty() && o.name.is_empty() {
+        text("ha_choice_assistant_own")
+    } else {
+        o.name.clone()
+    }
+}
+
 /// The choice rows of the Home Assistant page: (kind, label, the one in use) for each kind with
 /// something to choose between (two options or more; the model always); "—" when none is in use (the voice: the
 /// engine's own default).
@@ -834,9 +850,13 @@ pub(super) fn ha_picks(
     c: &crate::ha::setup::Choices,
     text: impl Fn(&str) -> String,
 ) -> Vec<(String, String, String)> {
+    let other = !c.current.assistant.is_empty();
     crate::ha::setup::CHOICES
         .iter()
         .filter(|k| match **k {
+            "assistant" => other || c.of(k).len() >= 2,
+            // Of the character's own assistant, which is not in use.
+            "ai" | "model" | "stt" | "tts" | "voice" if other => false,
             // Also with nothing to choose: which one is in use.
             "model" => c.model.is_some(),
             "room" => !c.of(k).is_empty(),
@@ -850,6 +870,7 @@ pub(super) fn ha_picks(
                 match (now.is_empty(), *k) {
                     (true, "voice") => text("ha_choice_voice_default"),
                     (true, "model") => text("ha_choice_model_recommended"),
+                    (true, "assistant") => text("ha_choice_assistant_own"),
                     (true, _) => "—".into(),
                     _ => now,
                 },

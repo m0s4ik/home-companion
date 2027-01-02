@@ -456,6 +456,9 @@ export component HomePage inherits Rectangle {
         tile-tapped(id) => {
             BoardState.board-tapped("widget", id);
         }
+        tile-held(id) => {
+            BoardState.board-held("widget", id);
+        }
         tile-level(id, v, done) => {
             BoardState.board-level("widget", id, v, done);
         }

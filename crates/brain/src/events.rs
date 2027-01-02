@@ -8,8 +8,8 @@
 //!
 //! | event | fields | what the body does |
 //! |---|---|---|
-//! | `notify` | `id`, `kind`, `how`, `late`, `text`, `due_at` | a reminder card (jobs.rs builds it) |
-//! | `timer` | `seconds`, `name` (optional) | a local timer |
+//! | `notify` | `id`, `kind`, `how`, `late`, `text`, `due_at`; for another room also `to` (`assist_satellite.*` entities) and `room` | a reminder card (agent/upkeep.rs builds it); with `to` the body has it shown in that room, and says `job.here` when nobody there does |
+//! | `timer` | `seconds`, `name` (optional); for another room also `id`, `to` (`assist_satellite.*` entities), `room` (what it is called) | a local timer; with `to` one in that room, answered with `timer.result` (intercom.rs) |
 //! | `timer_cancel` | `all` | stops the last timer, or all |
 //! | `dnd` | `on`, `minutes` (optional) | do not disturb on for `minutes`, or until the body's default (an hour by day, the morning at night); off when `on` is false |
 //! | `alarm` | `hour`, `minute`, `days` | a local alarm (days: bit 0 = Monday; 0 = once) |
@@ -24,7 +24,7 @@
 //! | `upcoming` | `items`: `start`, `end` (unix s), `all_day`, `title`, `calendar` | the calendar events for the "next" card, soonest first; sent on subscribe and when they change |
 //! | `agenda` | `items`: `start`, `end` (unix s), `all_day`, `title`, `calendar`, `calendar_name`; `more` (true; absent = false) | the same for the agenda's page: today and the six days after it, at most 40 (`more`: there are others); a `title` may be empty; sent on subscribe and when they change |
 //! | `notes` | `items`: `id`, `text`, `created` (unix s) | the board's notes, all of them, oldest first; sent on subscribe and at every change (notes.rs) |
-//! | `radio` | `id`, `action` (`play`, `stop`, `status`, `timer`), `name` (with `play`, optional), `minutes` (with `timer`) | only to subscriptions that asked for it (`"only":["radio"]`): the body plays, stops or tells, and answers with `radio.result` (radio.rs) |
+//! | `radio` | `id`, `action` (`play`, `news`, `stop`, `status`, `timer`), `name` (with `play`, optional), `minutes` (with `timer`) | only to subscriptions that asked for it (`"only":["radio"]`): the body plays, stops or tells, and answers with `radio.result` (radio.rs) |
 //! | `sounds` | `id`, `action` (`list`, `on`, `off`, `all_off`, `level`, `timer`), `sound` (with on, off, level), `level`, `minutes` | only to subscriptions that asked for it (`"only":["sounds"]`): the body's background sounds, answered with `sounds.result` (sounds.rs) |
 //! | `timer_change` | `id`, `action` (`add`, `take`, `pause`, `resume`), `seconds` (with add, take), `name` (optional) | only to subscriptions that asked for it: a timer of the body's is changed, answered with `alarms.result` (alarms.rs) |
 //! | `alarms` | `id`, `action` (`list`, `cancel`, `skip_next`, `skip_tomorrow`, `stop`, `snooze`), `time` (`HH:MM`, with cancel), `minutes` (with snooze, optional) | only to subscriptions that asked for it: the body's alarms, answered with `alarms.result` (alarms.rs) |
@@ -42,6 +42,16 @@ pub fn timer(seconds: i64, name: Option<&str>) -> Value {
         Some(n) => json!({"event": "timer", "seconds": seconds, "name": n}),
         None => json!({"event": "timer", "seconds": seconds}),
     }
+}
+
+/// The same for another room, whose satellites are `to`: the body asks them, and answers `id` with
+/// `timer.result`.
+pub fn timer_there(id: i64, seconds: i64, name: Option<&str>, to: &[String], room: &str) -> Value {
+    let mut v = timer(seconds, name);
+    v["id"] = json!(id);
+    v["to"] = json!(to);
+    v["room"] = json!(room);
+    v
 }
 
 pub fn timer_cancel(all: bool) -> Value {
@@ -440,6 +450,7 @@ mod tests {
             crate::alarms::Action::Snooze(Some(20)).event(19),
             crate::alarms::Action::Snooze(None).event(20),
             crate::radio::Action::Timer(45).event(21),
+            crate::radio::Action::News.event(46),
             crate::alarms::Action::SetRadio(7, 0, 31).event(22),
             briefing(23, "Sunny, up to 24 degrees. The dentist at 15:00."),
             crate::alarms::Action::Stop.event(24),
@@ -487,6 +498,13 @@ mod tests {
             recipe_close(),
             recipe_go("next"),
             recipe_go("back"),
+            timer_there(
+                31,
+                600,
+                Some("pasta"),
+                &["assist_satellite.kitchen".into()],
+                "Kitchen",
+            ),
         ];
         let lines: Vec<Value> = include_str!("../contract/events.jsonl")
             .lines()

@@ -86,6 +86,20 @@ under another name is recognised because, reloaded, it reads this device's tools
 Assistant tells (its diagnostics, 2026.11 and later), because its server has this device's name; when none is, the row
 names the ones it may be and asks the user to remove the old one.
 
+**Another assistant may answer** (`setup/other.rs`; `[assistant] pipeline` in `settings.toml`, empty = the body's own):
+the user chooses one of Home Assistant's pipelines and the setup puts the satellite's select on it, once. The body's
+agent and pipeline are neither made nor touched meanwhile, and the other one is the user's: only "Repair" on the
+agent's row writes there, adding the body's tools to those it has (when it is an AI integration's subentry; any other
+cannot have them, and the row says so without asking for anything). Home Assistant fails every conversation of an
+agent that names tools it does not have, on any device: so the state keeps which agents were given them
+(`tools_given`, never one that had them already), and they are taken off when the choice changes and before "Unlink"
+removes the MCP entry, or changed when that entry is made again. While another MCP server of the agent's is not loaded
+nothing can be written without losing its tools: it is tried again, and "Unlink" then leaves the MCP entry where it
+is and says so. The brain's own plain commands (`direct.rs`) stop too (`own_agent` of `ha.token`). Two pipelines of one name are not offered, since the select tells them by name.
+Deleted in Home Assistant it is a red row, and nothing is put in its place. The brain's gates cover only what goes
+through the brain's tools: an agent that also has Home Assistant's own controls whatever is exposed to it, which the
+page says, and "Only its own room" does not go with it (its repair chooses the body's own again).
+
 **"Only its own room" needs the brain in the way** (`crates/home-companion/src/ha/setup/seal.rs`): the commands on other
 rooms are stopped in the brain, and an agent with Home Assistant's own tools, another pipeline on the satellite or Home
 Assistant's local commands would go round it. So the setup's check also says whether the voice reaches the house *only*
@@ -208,6 +222,15 @@ other covers and valves only after a spoken yes the satellite heard).
   characters), which the body writes into Home Assistant as the state `sensor.<name>_memory` (attribute `text`); the
   agent's instructions read it as a template at every conversation, with the names of the people registered in Home
   Assistant. The rest, and past conversations, the agent finds with `recall`.
+- **The memory can be off** (`memory` in `settings.toml`, on by default; the body tells the brain with every
+  `ha.token`, and at once when it changes; the brain keeps it in its database; a settings file that cannot be read says
+  nothing, so it never switches it on). Off: the memory's tools are not listed and are refused if called, no exchange
+  is stored, the open conversations are closed unread, no extraction nor nightly tidy-up runs, and the state
+  `sensor.<name>_memory` is written again at once with no fact, only that the memory is off (the instructions still
+  name its tools). Facts stay; raw exchanges still go at the end of their days. The body has Home Assistant read the
+  tools again (a reload of its MCP entry) once the brain has changed them, and tries again if it could not.
+  What was just said can still be answered for a few minutes: Home Assistant keeps the conversation that is going on,
+  and nothing here can close it.
 - **Reminders**: a card on the screen first, then Home Assistant speaks it on the device if nobody touched it;
   never by voice in the quiet hours. Late ones say so; missed ones become one card.
 - The body talks to the brain over a Unix control socket (`crates/home-companion/src/brain_link.rs`): what the
@@ -305,7 +328,29 @@ Messages in the user's own voice and calls between the rooms (`crates/brain/src/
   and Repeat on the message's window play it, and stop it while it plays. Someone here asks for it, so it sounds with do
   not disturb on too. A message that was not played counts as heard from then on; its sender, told that it was not, is
   not told again.
-- **The state machine is pure** (`Intercom`: requests, signals, buttons, recordings and the time in; signals,
+- **Timers for another room, and what rings there** (`intercom/bells.rs`, `core/bells.rs`) go by the same signals. The
+  brain finds the room and hands the timer to the body, which asks the other one (`timer`) and has five seconds for
+  its `timer_set`, asking three times in all; without it the timer is set here, and the tool says so. So that one rings
+  whatever was lost or late, the other room's timer is unsure until it hears `kept` or `timer_cancel`, and asks again
+  (after 3, 10 and 30 seconds, then every minute, also after a restart); who asked never changes its mind. Cut off from
+  each other for good, both ring: better than none. The calls of the timers set here are in a file (`timers-here.json`),
+  for an answer that comes after that timer has rung. A room without a device, or a house with this one only (then Home
+  Assistant is not even asked), has its timers and reminders here, and the tool says so. A timer that rings is told to
+  all the rooms (`rings`, `ring_over`), its name only to the one that asked for it; a `stop` from one of them silences
+  only a bell that was told so and still rings, so it cannot cancel a timer that runs, and opens no microphone. Alarms
+  and reminders are not told: a reminder chimes once, and a stop from elsewhere would mark it as read. The card
+  does not show at night or on a screen put to sleep on purpose, but for the room that asked for that timer, and even
+  that one leaves a screen put to sleep dark. Signals count only from satellites of known rooms, at most eight timers
+  of others at a time and a new one every two seconds. A device kept to its own room takes timers, but shows no cards
+  and asks for none.
+- **A reminder for another room** (`intercom/reminders.rs`) stays in the brain of the device where it was asked for, its
+  owner. When it is due the owner's body sends `remind`, with its words (three times at most), and has five seconds for `remind_shown`;
+  without it the brain is told (`job.here`) and shows it here. OK there, or ten minutes more, goes back as `stop`. The
+  owner asks again every minute, then every five, until it is done, without the words: a room that started again says
+  `remind_what`, gets them and shows it again. One that showed it may miss five rounds, a minute apart, before the owner
+  takes it back; an OK that comes later still counts, and the copy there is closed when that room is next heard. If
+  nobody touches it, its voice is that room's satellite's too. The words go over Home Assistant's event bus: §11.
+- **The state machine is pure** (`Intercom`, `Bells`, `Reminders`: requests, signals, buttons, recordings and the time in; signals,
   recordings, words and sounds out), so every way a call can go is a unit test. Each state has a deadline: a device
   switched off in the middle of a call leaves nobody waiting.
 - **Privacy**: the microphone of the room that is called opens only when someone there accepts, always with the sound
@@ -609,9 +654,9 @@ models, training the stop words).
 - **WebSocket** (`crates/home-companion/src/ha/ws.rs`, a minimal client over plain TCP, no TLS): the weather of the
   home screen (`[weather] entity`, shown only with real data), the shopping list (`[lists] shopping`) and the setup.
   One connection (`ha/hub.rs`) follows what the screen shows: the widget's sensors, the board's tiles (their states
-  and the calls of a tap, through `safety`'s gates again before they are sent), Home Assistant's cards. When it is
-  lost the screen says so (the home button's sign, the board's tiles dimmed and not tappable) and it reconnects by
-  itself.
+  and the calls of a tap or of a tile's controls, each service on its own domain only, through `safety`'s gates again
+  before they are sent), Home Assistant's cards. When it is lost the screen says so (the home button's sign, the board's
+  tiles dimmed and not tappable) and it reconnects by itself.
 
 ## 8a. Outside services: the widget's feeds
 
@@ -713,7 +758,28 @@ thread (`src/sendspin/`), which is not there until the switch is first on.
   what they add to it (an automation, an integration) can store it. The linked user must be an **administrator** too:
   if not, the journal says so once and the device answers by itself, as with the setting off.
 - The screen always shows when the microphone is streaming; the microphone switch stops the wake word.
-- Reflexes, timers and alarms never leave the device, except as timer state the satellite reports to Home Assistant.
+- **The news** (`radio/news.rs`, in preview): nothing is asked of a source until someone asks for the news, by voice or by touch. Then `curl`
+  reads the chosen podcast feed (http or https only, five redirects, 10 s, 1 MiB at most, killed as soon as the newest
+  bulletin is in) and plays that bulletin, once. A built-in source is asked over https alone, redirects included, and its
+  bulletin is refused at an address of the home network: a redirect or a name that leads there finds nobody with the
+  certificate for it, so the device connects but asks nothing. A feed typed by hand may be at home, and over http. The
+  publisher, and the services its feed sends the audio through, see the home's IP address and `home-companion` as the client, nothing else. A feed is data: its titles are cleaned and shown, and only
+  its first audio address is opened.
+- Reflexes, timers and alarms never leave the device, except as timer state the satellite reports to Home Assistant,
+  and what has to do with **another room**. That goes over Home Assistant's event bus (`home_companion_intercom`): which
+  room calls or rings, a timer's name between the room that asks for it and the one that has it, and the **words of a
+  reminder** for another room, when it is due (up to three times, if that device does not answer) and again if it has started again. Administrators can read
+  them there, and so can integrations; Home Assistant's recorder **keeps them** with its history unless the event is
+  left out of it:
+
+  ```yaml
+  recorder:
+    exclude:
+      event_types:
+        - home_companion_intercom
+  ```
+
+  A reminder said aloud, in this room or another, is an announcement of Home Assistant's with the same words in it.
 - Music Assistant's player (off by default) announces the device's name on the home network and opens a port there
   while it is on; a server hears nothing from it but its state (volume, whether it plays), never the microphone.
 - The Conversations page keeps the **text** of the exchanges on the device (`<state_dir>/conversations.json`,

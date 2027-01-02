@@ -49,10 +49,16 @@ export component RingingPage inherits Rectangle {
     }
     Text {
         x: Grid.col-x;
-        y: 176px;
+        // A long name (one of another room says which) is smaller, and on more lines: never cut.
+        property <int> letters: TimersState.ringing-name.character-count;
+        property <bool> long: letters > 14;
+        y: long ? 160px : 176px;
+        height: long ? 148px : self.preferred-height;
         width: Grid.col-width;
         text: TimersState.ringing-name;
-        font-size: Fit.text(96px);
+        font-size: Fit.text(letters > 60 ? 34px : letters > 24 ? 48px : long ? 64px : 96px);
+        vertical-alignment: long ? center : top;
+        wrap: long ? word-wrap : no-wrap;
         font-weight: 300;
         color: Theme.text;
         horizontal-alignment: center;

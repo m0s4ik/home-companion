@@ -257,10 +257,19 @@ pub(super) fn subentries(api: &mut dyn Api, ai: &str) -> Result<Vec<String>, Str
         .collect())
 }
 
+/// The tools of the MCP integrations there are, without the one the body left to another.
+pub(super) fn mcp_apis(seen: &Seen, st: &State) -> Vec<String> {
+    seen.entries
+        .iter()
+        .filter(|e| s(e, "domain") == "mcp" && s(e, "entry_id") != st.mcp_left)
+        .map(|e| mcp_api(s(e, "entry_id")))
+        .collect()
+}
+
 /// The body's tools attached to the agent, the rest of its settings kept: "Repair" on its row,
 /// or the MCP integration was made again. The tools of MCP integrations that are gone go
 /// (`mcps`: the ones there are), or Home Assistant refuses the settings.
-fn add_tools(
+pub(super) fn add_tools(
     api: &mut dyn Api,
     ai: &str,
     sub: &str,
@@ -283,6 +292,47 @@ fn add_tools(
         }
         data.insert("llm_hass_api".into(), Value::Array(apis));
     })
+}
+
+/// On an agent of the user's, the tools `take` off and `add` on (empty = none), everything else as it
+/// is. `writing` is called just before something is written. Nothing: it was already so, and
+/// `add` was there by someone else's hand.
+pub(super) fn swap_tools(
+    api: &mut dyn Api,
+    (ai, sub): (&str, &str),
+    take: &str,
+    add: &str,
+    writing: &mut dyn FnMut(),
+) -> Result<Step, String> {
+    let f = model::open(api, ai, sub)?;
+    if s(&f, "type") != "form" {
+        return Err(format!("agent settings: {}", s(&f, "reason")));
+    }
+    if let Some(server) = model::waits_but(api, &f, take)? {
+        return Ok(Step::Waits(server));
+    }
+    let now = Value::Object(fill(&f, &serde_json::Map::new(), false));
+    // The form shows only what is there: a server not loaded, or gone, may still be named.
+    let hidden = !take.is_empty() && !model::offers_tools(&f, take);
+    let has = |a: &str| !a.is_empty() && has_api(&now, a);
+    if !hidden && !has(take) && (add.is_empty() || has(add)) {
+        drop_flow(api, s(&f, "flow_id"));
+        return Ok(Step::Nothing);
+    }
+    writing();
+    submit_changed(api, "conversation", &f, |data| {
+        let mut apis = match data.get("llm_hass_api") {
+            Some(Value::Array(a)) => a.clone(),
+            Some(Value::String(v)) => vec![json!(v)],
+            _ => vec![],
+        };
+        apis.retain(|a| a.as_str() != Some(take));
+        if !add.is_empty() && !apis.contains(&json!(add)) {
+            apis.push(json!(add));
+        }
+        data.insert("llm_hass_api".into(), Value::Array(apis));
+    })?;
+    Ok(Step::Done)
 }
 
 /// The body's tools and no others on the agent, the rest of its settings kept: "only its own room".
@@ -356,12 +406,7 @@ pub(super) fn agent_to_date(
 ) -> Result<(), String> {
     let (ai, sub) = (st.ai_entry.clone(), st.agent_sub.clone());
     if st.retool {
-        let mcps: Vec<String> = seen
-            .entries
-            .iter()
-            .filter(|e| s(e, "domain") == "mcp" && s(e, "entry_id") != st.mcp_left)
-            .map(|e| mcp_api(s(e, "entry_id")))
-            .collect();
+        let mcps = mcp_apis(seen, st);
         if let Step::Waits(server) = add_tools(api, &ai, &sub, &st.mcp_entry, &mcps)? {
             st.wait_for(server);
             save(st);

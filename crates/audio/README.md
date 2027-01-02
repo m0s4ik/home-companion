@@ -102,6 +102,29 @@ card to the same two threads:
   an optional dependency. cpal's master (0.19.0, unreleased) moved to alsa 0.12, so the crate pins it by
   git revision (`Cargo.toml`); switch to the crates.io release once 0.19 is published.
 
+### The echo filter (`AudioConfig.echo_filter`, off by default)
+
+For the wake word and what is said after it: `CaptureFrame::clean` is the frame without what the device itself was playing
+(`src/echo.rs`), None when nothing plays; `samples` stays as it was. A linear adaptive filter in the
+frequency domain (blocks of 20 ms, 160 ms of echo) learns the way from the loudspeaker to the microphone
+and subtracts it. Unlike AEC3 it suppresses nothing, so a voice in the room keeps its level. It works with an
+output at a multiple of 16 kHz. What it learns is used only while it does better than what was used before,
+and a block that would come out louder than it came in is left alone.
+
+Wake words added on a computer to what a ThinkSmart View's microphone heard of its own radio (one volume, one room):
+
+| | without | with |
+|---|---|---|
+| talk radio, loud voices | 6 % | 92 % |
+| talk radio | 29 % | 90 % |
+| music | 70 % | 94 % |
+
+On the device (loudspeaker and microphones of a ThinkSmart View) a talk radio goes from -43 to -56 dBFS within ten
+seconds and to -61, the room's own noise, within fifteen. It costs 2 to 3 % of a core while something plays and
+nothing otherwise.
+
+`audio-bench echo --capture-file MIC.wav --reference PLAYED.wav` runs it on a recording.
+
 ### Debug utterance recorder
 
 Off by default (`AudioConfig.recorder = None`). Purpose: the user finds that Whisper often misunderstands
@@ -214,6 +237,7 @@ vowel it reaches its 15 dB initial gain.
 | `src/capture.rs` | the capture thread: pick, re-chunk, AGC, level, recorder tap, fan-out |
 | `src/resample.rs` | the spike's `StreamResampler` (cubic or sinc), `resample_clip` |
 | `src/apm.rs` | WebRTC AGC2 |
+| `src/echo.rs` | the echo filter for the wake word |
 | `src/recorder.rs`, `src/meter.rs`, `src/cues.rs`, `src/stats.rs`, `src/wav.rs`, `src/probe.rs` | as named |
 | `src/bin/audio_bench.rs` | the bench (hand-rolled arguments) |
 | `tools/make-fixtures.sh`, `tools/build-webrtc-aarch64.sh` (+ `aarch64-cross.ini`), `tools/build-aarch64.sh` | fixtures, device builds |

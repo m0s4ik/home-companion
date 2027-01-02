@@ -28,10 +28,10 @@ impl Core {
         }
     }
 
-    /// Music goes down under the character's voice, a ringing timer and the user's, and for a
+    /// Music goes down under the character's voice (a notice too), a ringing timer and the user's, and for a
     /// moment after a wake word almost heard under it (near_wake).
     pub(super) fn duck_music(&self, p: Phase) {
-        let duck = ducks(p) || self.near_wake.active();
+        let duck = ducks(p) || self.near_wake.active() || self.notice_until.is_some();
         if let Some(m) = &self.d.music {
             m.duck(duck);
         }
@@ -421,6 +421,8 @@ impl Core {
         if self.intercom_mic(&f) {
             return;
         }
+        // What the device itself plays is not what was said (`[audio] echo_filter`).
+        let f = f.without_echo();
         if let Some(c) = &mut self.checking {
             if c.frames.len() < CHECK_FRAMES {
                 c.frames.push(f);

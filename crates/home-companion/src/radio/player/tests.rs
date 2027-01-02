@@ -5,7 +5,7 @@ use super::*;
 
 #[test]
 fn curl_gets_only_http_and_the_url_last() {
-    let a = stream_args("ua/1", "https://radio.example/live?token=x", 15);
+    let a = stream_args("ua/1", "https://radio.example/live?token=x", 15, false);
     assert_eq!(a[0], "-q");
     let pos = |s: &str| a.iter().position(|x| x == s).unwrap();
     assert_eq!(a[pos("--proto") + 1], "=http,https");
@@ -18,13 +18,17 @@ fn curl_gets_only_http_and_the_url_last() {
     assert!(a.contains(&"-L".to_string()));
     // Brackets and braces are part of the address, not curl's globs.
     assert!(a.contains(&"-g".to_string()));
-    let b = stream_args("ua/1", "http://radio.example/[1-9]/{a,b}", 15);
+    let b = stream_args("ua/1", "http://radio.example/[1-9]/{a,b}", 15, false);
     assert_eq!(b.last().unwrap(), "http://radio.example/[1-9]/{a,b}");
     assert!(
         b[..b.len() - 1]
             .iter()
             .all(|x| !x.contains('[') && !x.contains('{'))
     );
+    // A built-in source of news: nothing but https, the redirects too.
+    let c = stream_args("ua/1", "https://news.example/", 15, true);
+    assert_eq!(c.iter().filter(|x| *x == "=https").count(), 2);
+    assert!(!c.iter().any(|x| x == "=http,https"));
 }
 
 #[test]
@@ -105,6 +109,8 @@ fn quick(program: &str) -> Opts {
         stall_s: 15,
         played_resets: Duration::from_secs(60),
         connect_deadline: Duration::from_secs(5),
+        once: false,
+        secure: false,
     }
 }
 
@@ -231,6 +237,7 @@ fn shared() -> Arc<Shared> {
         stream: Mutex::new(None),
         gain: AtomicU32::new(1.0f32.to_bits()),
         sounds: AtomicU32::new(0),
+        began: AtomicBool::new(false),
     })
 }
 
@@ -484,4 +491,94 @@ fn the_mixer_queue_is_capped() {
     }
     s.stop();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---- a bulletin taken ahead of its sound ------------------------------------------------
+
+/// Gives `left` bytes, counts what was taken and says when it is dropped.
+struct Counted {
+    left: usize,
+    given: usize,
+    taken: Arc<std::sync::atomic::AtomicUsize>,
+    gone: Arc<AtomicBool>,
+}
+
+impl Read for Counted {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let n = out.len().min(self.left);
+        for (i, b) in out[..n].iter_mut().enumerate() {
+            *b = ((self.given + i) % 251) as u8;
+        }
+        self.given += n;
+        self.left -= n;
+        self.taken.store(self.given, Ordering::Relaxed);
+        Ok(n)
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.gone.store(true, Ordering::Relaxed);
+    }
+}
+
+fn soon(what: impl Fn() -> bool) -> bool {
+    let until = Instant::now() + Duration::from_secs(5);
+    while !what() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    what()
+}
+
+#[test]
+fn a_bulletin_is_taken_whole_before_it_is_heard() {
+    const MAX: usize = 256 * 1024;
+    let taken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let gone = Arc::new(AtomicBool::new(false));
+    let pipe = |left| {
+        gone.store(false, Ordering::Relaxed);
+        Box::new(Counted {
+            left,
+            given: 0,
+            taken: taken.clone(),
+            gone: gone.clone(),
+        })
+    };
+    // Shorter than the most that waits: the server is done with at once, nothing read yet.
+    let mut a = Ahead::new(pipe(MAX / 2), MAX).unwrap();
+    assert!(soon(|| gone.load(Ordering::Relaxed)));
+    let mut all = Vec::new();
+    a.read_to_end(&mut all).unwrap();
+    assert_eq!(all.len(), MAX / 2);
+    assert!(all.iter().enumerate().all(|(i, b)| *b == (i % 251) as u8));
+    // Longer: it waits for room, and nothing is lost.
+    let mut a = Ahead::new(pipe(4 * MAX), MAX).unwrap();
+    assert!(soon(|| taken.load(Ordering::Relaxed) >= MAX));
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(taken.load(Ordering::Relaxed) <= MAX + 16 * 1024);
+    all.clear();
+    a.read_to_end(&mut all).unwrap();
+    assert_eq!(all.len(), 4 * MAX);
+    assert!(all.iter().enumerate().all(|(i, b)| *b == (i % 251) as u8));
+    // In small pieces: as few blocks as whole ones would be, twice as many at most.
+    struct Small(Box<Counted>);
+    impl Read for Small {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            let n = out.len().min(500);
+            self.0.read(&mut out[..n])
+        }
+    }
+    let mut a = Ahead::new(Box::new(Small(pipe(MAX / 2))), MAX).unwrap();
+    assert!(soon(|| gone.load(Ordering::Relaxed)));
+    assert!(lock(&a.shared.0).blocks.len() <= 2 * (MAX / 2) / AHEAD_BLOCK);
+    all.clear();
+    a.read_to_end(&mut all).unwrap();
+    assert_eq!(all.len(), MAX / 2);
+    assert!(all.iter().enumerate().all(|(i, b)| *b == (i % 251) as u8));
+    // Left in the middle: the thread goes too.
+    let a = Ahead::new(pipe(usize::MAX / 2), MAX).unwrap();
+    assert!(soon(|| taken.load(Ordering::Relaxed) >= MAX));
+    assert!(!gone.load(Ordering::Relaxed));
+    drop(a);
+    assert!(soon(|| gone.load(Ordering::Relaxed)));
 }

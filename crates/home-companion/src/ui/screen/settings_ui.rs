@@ -52,6 +52,13 @@ impl<S: Screen> Ui<S> {
                 model::commit(&*ui, Change::KeepConversations(keep));
             }
         });
+        self.screen.set_memory_on(self.memory.get());
+        let ui = Rc::downgrade(self);
+        self.screen.on_memory_toggled(move |on| {
+            if let Some(ui) = ui.upgrade() {
+                model::commit(&*ui, Change::Memory(on));
+            }
+        });
         let ui = Rc::downgrade(self);
         self.screen.on_wake_step_changed(move |step| {
             if let Some(ui) = ui.upgrade() {
@@ -241,6 +248,7 @@ impl<S: Screen> model::Host for Ui<S> {
                 json!(ListenSound::from_step(self.screen.get_listen_step()).key())
             }
             "keep_conversations" => json!(self.history.borrow().keeps()),
+            "memory" => json!(self.memory.get()),
             "conversation_mode" => json!(self.screen.get_conversation_mode()),
             "conversation_max" => json!(self.screen.get_conversation_max()),
             "lists" if hub => json!(self.choice.borrow().lists),
@@ -476,6 +484,18 @@ impl<S: Screen> Ui<S> {
             Change::KeepConversations(keep) => {
                 self.history.borrow_mut().set_keep(keep);
                 self.refresh_desk();
+            }
+            Change::Memory(on) => {
+                self.memory.set(on);
+                self.screen.set_memory_on(on);
+                log::info!(event = "memory", on = on; "memory: {}", if on { "on" } else { "off" });
+                // At once in the file: the thread that tells the brain reads it there, and the
+                // setup then has Home Assistant read the tools again.
+                self.flush_settings();
+                if let Some(s) = self.ha_setup.borrow().as_ref() {
+                    let _ = s.tx.send(crate::ha::setup::SetupCmd::Tools);
+                }
+                self.show_memories();
             }
             Change::ConversationMode(on) => {
                 self.screen.set_conversation_mode(on);

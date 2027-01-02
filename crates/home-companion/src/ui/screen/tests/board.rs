@@ -595,3 +595,605 @@ fn a_level_keeps_the_finger_while_its_board_changes() {
     assert!(set(&draws) != before, "another tile: a new model");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A finger on a headless screen, and the calls that leave it for the hub.
+struct Hand {
+    ui: Rc<Ui<crate::ui::sw::CompanionWindow>>,
+    cmds: std::sync::mpsc::Receiver<HubCmd>,
+    dir: PathBuf,
+}
+
+impl Hand {
+    /// The demo board's first page, in place.
+    fn on_the_board(name: &str) -> Hand {
+        let (ui, dir) = headless_ui(name);
+        let (hub, cmds) = std::sync::mpsc::channel();
+        *ui.hub_tx.borrow_mut() = Some(hub);
+        ui.show_demo_board(1);
+        ui.screen.set_page("board");
+        let h = Hand { ui, cmds, dir };
+        h.wait(450);
+        h.calls();
+        h
+    }
+    fn wait(&self, ms: u64) {
+        std::thread::sleep(Duration::from_millis(ms));
+        slint::platform::update_timers_and_animations();
+    }
+    fn send(&self, kind: crate::ui::touch::TouchKind, (x, y): (f32, f32)) {
+        use crate::ui::touch::TouchKind;
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let position = slint::LogicalPosition::new(x, y);
+        let button = PointerEventButton::Left;
+        let w = self.ui.screen.window();
+        w.dispatch_event(WindowEvent::PointerMoved { position });
+        match kind {
+            TouchKind::Down => w.dispatch_event(WindowEvent::PointerPressed { position, button }),
+            TouchKind::Up => w.dispatch_event(WindowEvent::PointerReleased { position, button }),
+            TouchKind::Move => {}
+        }
+    }
+    fn down(&self, at: (f32, f32)) {
+        self.send(crate::ui::touch::TouchKind::Down, at);
+    }
+    fn go(&self, at: (f32, f32)) {
+        self.send(crate::ui::touch::TouchKind::Move, at);
+    }
+    fn up(&self, at: (f32, f32)) {
+        self.send(crate::ui::touch::TouchKind::Up, at);
+    }
+    fn tap(&self, at: (f32, f32)) {
+        self.down(at);
+        self.up(at);
+    }
+    fn hold(&self, at: (f32, f32)) {
+        self.down(at);
+        self.wait(560);
+        self.up(at);
+    }
+    /// [`Self::hold`], and the controls deaf to touches no more.
+    fn open(&self, at: (f32, f32)) {
+        self.hold(at);
+        self.hear();
+    }
+    /// The sheet drawn (its 400 ms begin), then those over.
+    fn hear(&self) {
+        self.go((640.0, 790.0));
+        self.wait(20);
+        self.wait(420);
+    }
+    fn dialog(&self) -> String {
+        self.ui.screen.get_dialog()
+    }
+    fn calls(&self) -> Vec<(String, String, serde_json::Value)> {
+        self.cmds
+            .try_iter()
+            .filter_map(|c| match c {
+                HubCmd::Call {
+                    domain,
+                    service,
+                    entity_id,
+                    data,
+                    ..
+                } => Some((format!("{domain}.{service}"), entity_id, data)),
+                _ => None,
+            })
+            .collect()
+    }
+    /// Where the sheet draws the control `id` (the `n`th of them), by the dialog's own places.
+    fn control(&self, id: &str, n: usize) -> (f32, f32) {
+        use slint::Model;
+        let b = self.ui.screen.board();
+        let c = b
+            .get_sheet_controls()
+            .iter()
+            .filter(|c| c.id == id)
+            .nth(n)
+            .unwrap_or_else(|| panic!("no {id}"));
+        let (x, y) = self.sheet_at();
+        (x + c.x + c.w / 2.0, y + c.y + c.h / 2.0)
+    }
+    /// The sheet's content on the screen: its top left, from the heights of Dialog
+    /// (design/dialogs.slint), one line of title and one of state.
+    fn sheet_at(&self) -> (f32, f32) {
+        let b = self.ui.screen.board();
+        let content = b.get_sheet_height();
+        let power = if b.get_sheet_power().is_empty() {
+            8.0
+        } else {
+            124.0
+        };
+        let (title, state) = (41.0, 32.0);
+        let body = 104.0 + title + 8.0 + state;
+        let tall = body + 32.0 + content + 24.0 + power;
+        (640.0 - 384.0, (800.0 - tall) / 2.0 + body + 24.0)
+    }
+    /// The on/off button.
+    fn power(&self) -> (f32, f32) {
+        let (_, y) = self.sheet_at();
+        (
+            640.0,
+            y + self.ui.screen.board().get_sheet_height() + 32.0 + 44.0,
+        )
+    }
+}
+
+impl Drop for Hand {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+const LAMPS: (f32, f32) = (300.0, 120.0);
+const LAMPS_BAR: (f32, f32) = (500.0, 200.0);
+const FLOOR_LAMP: (f32, f32) = (120.0, 340.0);
+const SHUTTER: (f32, f32) = (540.0, 510.0);
+const MOVIE: (f32, f32) = (740.0, 340.0);
+
+/// A tile held opens its controls and is not tapped too; a short press, a drag, a level's drag
+/// and a tile without controls are what they were.
+#[test]
+fn a_tile_held_opens_its_controls() {
+    let h = Hand::on_the_board("board-hold");
+    h.tap(FLOOR_LAMP);
+    assert_eq!((h.calls().len(), h.dialog().as_str()), (1, ""), "a tap");
+    h.down(FLOOR_LAMP);
+    h.wait(560);
+    assert_eq!(h.dialog(), "tile", "while the finger is still down");
+    assert_eq!(h.ui.screen.board().get_sheet_name(), "Floor lamp");
+    h.up(FLOOR_LAMP);
+    assert!(h.calls().is_empty(), "the lift is no tap");
+    assert_eq!(h.dialog(), "tile", "nor a touch outside");
+    h.hear();
+    h.tap((60.0, 700.0));
+    assert_eq!(h.dialog(), "", "a tap outside closes");
+    assert!(h.calls().is_empty(), "and reaches no tile");
+    // A level: on its name and on its bar; there the lift sets nothing.
+    for at in [LAMPS, LAMPS_BAR] {
+        h.hold(at);
+        assert_eq!(h.dialog(), "tile", "{at:?}");
+        assert!(h.calls().is_empty(), "{at:?}");
+        h.ui.screen.set_dialog("");
+    }
+    // A finger that moves: the page's swipe, the bar's drag.
+    h.down(FLOOR_LAMP);
+    h.go((FLOOR_LAMP.0 - 20.0, FLOOR_LAMP.1));
+    h.wait(560);
+    assert_eq!(h.dialog(), "");
+    assert_eq!(
+        h.ui.screen.board().get_board_slide(),
+        -20.0,
+        "the pages follow"
+    );
+    h.up((FLOOR_LAMP.0 - 20.0, FLOOR_LAMP.1));
+    h.wait(300);
+    assert!(h.calls().is_empty());
+    h.down(LAMPS_BAR);
+    h.go((LAMPS_BAR.0 + 60.0, LAMPS_BAR.1));
+    h.wait(560);
+    assert_eq!(h.dialog(), "");
+    h.up((LAMPS_BAR.0 + 60.0, LAMPS_BAR.1));
+    assert!(h.calls().iter().all(|(s, ..)| s == "light.turn_on"));
+    // No controls: however long, the tap it is.
+    h.hold(MOVIE);
+    assert_eq!(h.dialog(), "");
+    assert_eq!(h.calls()[0].0, "scene.turn_on");
+}
+
+/// Every control of a light sends its call by touch.
+#[test]
+fn a_lights_controls_by_touch() {
+    let h = Hand::on_the_board("board-sheet-light");
+    h.open(LAMPS);
+    let one = || {
+        let c = h.calls();
+        assert_eq!(c.len(), 1, "{c:?}");
+        assert_eq!(c[0].1, "light.living_room");
+        (c[0].0.clone(), c[0].2.clone())
+    };
+    h.tap(h.control("level", 0));
+    assert_eq!(
+        one(),
+        ("light.turn_on".into(), json!({"brightness_pct": 50}))
+    );
+    h.tap(h.control("warmth", 0));
+    assert_eq!(
+        one(),
+        ("light.turn_on".into(), json!({"color_temp_kelvin": 4250}))
+    );
+    let value = |id: &str| {
+        use slint::Model;
+        let rows = h.ui.screen.board().get_sheet_controls();
+        rows.iter().find(|c| c.id == id).unwrap().value.to_string()
+    };
+    assert_eq!(
+        (value("level"), value("warmth")),
+        ("50%".into(), "4250 K".into())
+    );
+    h.tap(h.control("colour", 5));
+    assert_eq!(
+        one(),
+        ("light.turn_on".into(), json!({"hs_color": [225, 100]}))
+    );
+    h.tap(h.power());
+    assert_eq!(one(), ("homeassistant.toggle".into(), json!({})));
+    h.wait(320);
+    // A drag: the first value at once, the lift's last; the bar stays under the finger.
+    let (x, y) = h.control("level", 0);
+    h.down((x, y));
+    h.go((x + 40.0, y));
+    h.go((x + 80.0, y));
+    h.up((x + 192.0, y));
+    let c = h.calls();
+    assert_eq!(c.first().unwrap().2, json!({"brightness_pct": 55}));
+    assert_eq!(c.last().unwrap().2, json!({"brightness_pct": 75}));
+    assert_eq!(value("level"), "75%");
+    // Home Assistant says no: the sheet says so and goes back to what is.
+    let last = h.ui.tile_board.borrow().next_id;
+    h.ui.board_called(last, false, None);
+    assert_eq!(value("level"), "60%");
+    assert_eq!(h.ui.screen.board().get_sheet_status(), "Didn't work");
+}
+
+/// A cover moves only after the yes, whatever control is used; it stops at once.
+#[test]
+fn a_covers_controls_ask_but_stop() {
+    let h = Hand::on_the_board("board-sheet-cover");
+    h.open(SHUTTER);
+    for (id, title, service, data) in [
+        ("open", "Open Shutter?", "cover.open_cover", json!({})),
+        ("close", "Close Shutter?", "cover.close_cover", json!({})),
+        (
+            "level",
+            "Set Shutter to 50%?",
+            "cover.set_cover_position",
+            json!({"position": 50}),
+        ),
+    ] {
+        h.tap(h.control(id, 0));
+        assert!(h.calls().is_empty(), "{id} waits");
+        assert!(h.ui.screen.ask().get_ask_shown(), "{id}");
+        assert_eq!(h.ui.screen.ask().get_ask_text(), title);
+        h.ui.board_answer(false, "screen");
+        assert!(h.calls().is_empty(), "{id}: no");
+        h.hear();
+        h.tap(h.control(id, 0));
+        h.ui.board_answer(true, "screen");
+        assert_eq!(
+            h.calls(),
+            [(service.into(), "cover.living_room".into(), data)]
+        );
+        assert_eq!(h.dialog(), "tile", "back after the answer, for Stop");
+        h.hear();
+    }
+    // A drag sends and asks nothing until the finger lifts.
+    let (x, y) = h.control("level", 0);
+    h.down((x, y));
+    h.go((x + 192.0, y));
+    assert!(h.calls().is_empty() && !h.ui.screen.ask().get_ask_shown());
+    h.up((x + 192.0, y));
+    assert_eq!(h.ui.screen.ask().get_ask_text(), "Set Shutter to 75%?");
+    h.ui.board_answer(false, "screen");
+    h.hear();
+    // Still, Stop asks too: some motors would move.
+    h.tap(h.control("stop", 0));
+    assert!(h.calls().is_empty());
+    assert_eq!(h.ui.screen.ask().get_ask_text(), "Stop Shutter?");
+    assert!(
+        h.ui.screen
+            .ask()
+            .get_ask_names()
+            .starts_with("It is not moving")
+    );
+    h.ui.board_answer(false, "screen");
+    h.hear();
+    let mut s = h.ui.tile_board.borrow().states.clone();
+    s.by_id.get_mut("cover.living_room").unwrap().state = "closing".into();
+    h.ui.board_states(s);
+    h.tap(h.control("stop", 0));
+    assert!(!h.ui.screen.ask().get_ask_shown());
+    assert_eq!(
+        h.calls(),
+        [(
+            "cover.stop_cover".into(),
+            "cover.living_room".into(),
+            json!({})
+        )]
+    );
+}
+
+/// A cover that does not ask gets one position, where the finger lifts: from its controls and
+/// from a tile with its bar.
+#[test]
+fn a_covers_position_goes_at_the_lift() {
+    let h = Hand::on_the_board("board-cover-lift");
+    let mut board = h.ui.tile_board.borrow().board.clone();
+    let t = &mut board.pages[0].tiles;
+    t[6].confirm = Some(false);
+    t[0].entity_id = "cover.living_room".into();
+    t[0].confirm = Some(false);
+    h.ui.apply_board(board);
+    let to = |p: i32| {
+        let data = json!({ "position": p });
+        let service = "cover.set_cover_position".to_string();
+        (service, "cover.living_room".to_string(), data)
+    };
+    h.open(SHUTTER);
+    let (x, y) = h.control("level", 0);
+    h.down((x, y));
+    for dx in [20.0, 60.0, 120.0] {
+        h.go((x + dx, y));
+        h.wait(320);
+    }
+    assert!(h.calls().is_empty());
+    h.up((x + 192.0, y));
+    assert_eq!(h.calls(), [to(75)]);
+    h.ui.screen.set_dialog("");
+    for (v, done) in [(20, false), (30, false), (40, true)] {
+        h.ui.board_level(board_ui::Place::Page(0), 0, v, done);
+        h.wait(320);
+    }
+    assert_eq!(h.calls(), [to(40)]);
+}
+
+/// A touch that begins in the controls' first 400 ms does nothing, lifted later too; a press
+/// that did not begin on a bar sets nothing there.
+#[test]
+fn the_controls_are_deaf_at_first() {
+    let h = Hand::on_the_board("board-sheet-deaf");
+    h.hold(LAMPS);
+    h.go((640.0, 790.0));
+    h.wait(20);
+    let (bar, off) = (h.control("level", 0), h.power());
+    h.tap(bar);
+    h.tap(off);
+    h.tap((60.0, 700.0));
+    assert!(h.calls().is_empty());
+    assert_eq!(h.dialog(), "tile", "nor does it close");
+    h.down(bar);
+    h.wait(420);
+    h.go((bar.0 + 60.0, bar.1));
+    h.up((bar.0 + 60.0, bar.1));
+    assert!(h.calls().is_empty(), "it began too early");
+    // From outside onto the bar.
+    h.down((bar.0, bar.1 - 60.0));
+    h.go(bar);
+    h.up(bar);
+    assert!(h.calls().is_empty(), "it began elsewhere");
+    h.tap(bar);
+    assert_eq!(h.calls().len(), 1);
+}
+
+/// Nothing opens over a dialog or a question; from the remote screen, not what asks first.
+#[test]
+fn what_keeps_the_controls_closed() {
+    let h = Hand::on_the_board("board-sheet-not");
+    let ui = &h.ui;
+    let hold = |i| ui.board_hold(board_ui::Place::Page(0), i);
+    ui.screen.set_dialog("new-timer");
+    hold(0);
+    assert_eq!(h.dialog(), "new-timer");
+    ui.screen.set_dialog("");
+    ui.board_tap(board_ui::Place::Page(0), 6);
+    hold(0);
+    assert_eq!(h.dialog(), "", "under a tile's question");
+    ui.board_answer(false, "screen");
+    ui.house.borrow_mut().confirm(
+        7,
+        "Close the shutter?".into(),
+        Vec::new(),
+        now_unix() as i64 + 30,
+        false,
+        ui.now(),
+    );
+    hold(0);
+    assert_eq!(h.dialog(), "", "under the house's");
+    ui.house.borrow_mut().clear_question();
+    ui.press_starts(true);
+    hold(6);
+    assert_eq!(h.dialog(), "", "the remote screen, a shutter");
+    assert!(ui.tile_board.borrow().sheet.is_none());
+    hold(0);
+    assert_eq!(h.dialog(), "tile", "a light");
+    ui.screen.set_dialog("");
+    ui.press_starts(false);
+    hold(6);
+    assert_eq!(h.dialog(), "tile", "a finger");
+}
+
+/// The controls close left alone, with a page, a conversation or a bell, when Home Assistant
+/// goes, when their device does and when the board changes; a question over them keeps them.
+#[test]
+fn the_controls_close_by_themselves() {
+    let h = Hand::on_the_board("board-sheet-close");
+    let ui = &h.ui;
+    let open = || {
+        ui.board_hold(board_ui::Place::Page(0), 6);
+        assert_eq!(h.dialog(), "tile");
+    };
+    let gone = |why: &str| {
+        slint::platform::update_timers_and_animations();
+        ui.sheet_tick(Instant::now());
+        assert_eq!(h.dialog(), "", "{why}");
+        assert!(ui.tile_board.borrow().sheet.is_none(), "{why}");
+    };
+    open();
+    ui.sheet_tick(Instant::now() + Duration::from_secs(19));
+    assert_eq!(h.dialog(), "tile");
+    ui.sheet_act("open", 0, true);
+    ui.sheet_tick(Instant::now() + Duration::from_secs(25));
+    assert_eq!(h.dialog(), "tile", "its question is open");
+    ui.board_answer(false, "screen");
+    // An act, a drag's too, starts the 20 s again.
+    for (id, v, done) in [("level", 40, false), ("level", -1, true)] {
+        let long = Instant::now().checked_sub(Duration::from_secs(19)).unwrap();
+        ui.tile_board.borrow_mut().sheet.as_mut().unwrap().since = long;
+        ui.sheet_act(id, v, done);
+        ui.sheet_tick(Instant::now() + Duration::from_secs(5));
+        assert_eq!(h.dialog(), "tile", "{id} {v}");
+    }
+    ui.sheet_tick(Instant::now() + Duration::from_secs(21));
+    gone("left alone");
+    open();
+    ui.board_link(false);
+    gone("Home Assistant away");
+    ui.board_hold(board_ui::Place::Page(0), 6);
+    assert_eq!(h.dialog(), "", "nothing opens while it is away");
+    ui.board_link(true);
+    open();
+    let mut s = ui.tile_board.borrow().states.clone();
+    let before = s.clone();
+    s.by_id.get_mut("cover.living_room").unwrap().state = "unavailable".into();
+    ui.board_states(s);
+    gone("its device unavailable");
+    ui.board_states(before);
+    open();
+    ui.apply_board(board_ui::demo_board(false).0);
+    gone("another board");
+    for (state, why) in [("listening", "a conversation"), ("ringing", "a bell")] {
+        open();
+        ui.screen.set_state(state);
+        gone(why);
+        ui.screen.set_state("home");
+        slint::platform::update_timers_and_animations();
+    }
+    open();
+    ui.screen.set_page("home");
+    gone("another page");
+    // A scene, a switch, a sensor: nothing to open.
+    for i in [4, 9, 10] {
+        ui.board_hold(board_ui::Place::Page(0), i);
+        assert_eq!(h.dialog(), "", "{i}");
+    }
+}
+
+/// From the home's widget too; and in Italian.
+#[test]
+fn the_widgets_tiles_open_their_controls() {
+    let h = Hand::on_the_board("board-sheet-widget");
+    *h.ui.locale.borrow_mut() = locale::load(&locale::repo_locales(), "it").unwrap();
+    h.ui.board_hold(board_ui::Place::Widget(0), 0);
+    assert_eq!(h.dialog(), "tile");
+    assert_eq!(h.ui.screen.board().get_sheet_power(), "Spegni");
+    h.ui.sheet_act("power", 0, true);
+    assert_eq!(h.calls()[0].1, "light.floor_lamp");
+}
+
+/// A thermostat: a tap opens the controls as a hold does; quick touches of + add up and are
+/// sent at most every 300 ms.
+#[test]
+fn a_thermostats_controls_by_touch() {
+    let h = Hand::on_the_board("board-sheet-climate");
+    h.ui.show_demo_board(12);
+    assert_eq!(h.dialog(), "tile", "by a tap");
+    assert!(h.calls().is_empty());
+    let b = h.ui.screen.board();
+    assert_eq!(
+        (b.get_sheet_name().as_str(), b.get_sheet_status().as_str()),
+        ("Heating", "Heat · now 20.3°")
+    );
+    h.hear();
+    for _ in 0..3 {
+        h.tap(h.control("more", 0));
+    }
+    let temperature = |t: f64| {
+        let data = json!({ "temperature": t });
+        (
+            "climate.set_temperature".to_string(),
+            "climate.living_room".to_string(),
+            data,
+        )
+    };
+    assert_eq!(h.calls(), [temperature(21.5)]);
+    h.wait(320);
+    assert_eq!(h.calls(), [temperature(22.5)]);
+    h.wait(320);
+    h.tap(h.control("less", 0));
+    assert_eq!(h.calls(), [temperature(22.0)]);
+    h.tap(h.power());
+    assert_eq!(h.calls()[0].0, "climate.turn_off");
+    // A level that waited for its turn is dropped by what comes after it.
+    h.wait(320);
+    h.tap(h.control("more", 0));
+    h.tap(h.control("more", 0));
+    h.tap(h.power());
+    let c: Vec<_> = h.calls().into_iter().map(|c| c.0).collect();
+    assert_eq!(c, ["climate.set_temperature", "climate.turn_off"]);
+    h.wait(320);
+    assert!(h.calls().is_empty());
+    // One that asks first says what it will set.
+    h.ui.screen.set_dialog("");
+    let mut board = h.ui.tile_board.borrow().board.clone();
+    board.pages[0].tiles[10].confirm = Some(true);
+    h.ui.apply_board(board);
+    h.ui.board_hold(board_ui::Place::Page(0), 10);
+    h.hear();
+    h.ui.sheet_act("more", 0, true);
+    assert!(h.calls().is_empty());
+    assert_eq!(h.ui.screen.ask().get_ask_text(), "Set Heating to 21.5°?");
+}
+
+/// The controls opened in the same moment as the board stay; those of another page go.
+#[test]
+fn the_controls_belong_to_their_page() {
+    let h = Hand::on_the_board("board-sheet-page");
+    let b = &h.ui.screen;
+    b.set_page("home");
+    h.wait(20);
+    b.set_page("board");
+    h.ui.board_hold(board_ui::Place::Page(0), 0);
+    h.wait(20);
+    assert_eq!(h.dialog(), "tile");
+    b.set_page("home");
+    h.wait(20);
+    assert_eq!(h.dialog(), "");
+}
+
+/// The question says what changes and to what: a number its own value, in every language.
+#[test]
+fn a_question_names_what_it_changes() {
+    let h = Hand::on_the_board("board-ask-words");
+    let mut board = h.ui.tile_board.borrow().board.clone();
+    let t = &mut board.pages[0].tiles;
+    t[0].confirm = Some(true);
+    (t[1].entity_id, t[1].kind) = ("input_number.limit".into(), t[0].kind);
+    (t[1].name, t[1].confirm) = ("Limit".into(), Some(true));
+    let mut s = h.ui.tile_board.borrow().states.clone();
+    let limit = crate::ha::widgets::State {
+        state: "20".into(),
+        unit: "°C".into(),
+        min: Some(10.0),
+        max: Some(30.0),
+        step: Some(0.5),
+        ..Default::default()
+    };
+    s.by_id.insert("input_number.limit".into(), limit);
+    h.ui.apply_board(board);
+    h.ui.board_states(s);
+    let asked = || {
+        let text = h.ui.screen.ask().get_ask_text().to_string();
+        h.ui.board_answer(false, "screen");
+        text
+    };
+    let number = || {
+        h.ui.board_level(board_ui::Place::Page(0), 1, 60, true);
+        asked()
+    };
+    assert_eq!(number(), "Set Limit to 22.0°C?");
+    h.ui.board_hold(board_ui::Place::Page(0), 0);
+    h.ui.sheet_act("warmth", 50, true);
+    assert_eq!(
+        asked(),
+        "Set the colour temperature of Living room lights to 4250 K?"
+    );
+    h.ui.sheet_act("colour", 2, true);
+    assert_eq!(asked(), "Change the colour of Living room lights?");
+    for (lang, text) in [
+        ("it", "Porto Limit a 22,0°C?"),
+        ("de", "Limit auf 22,0°C stellen?"),
+    ] {
+        *h.ui.locale.borrow_mut() = locale::load(&locale::repo_locales(), lang).unwrap();
+        assert_eq!(number(), text);
+    }
+    assert!(h.calls().is_empty());
+}

@@ -231,6 +231,11 @@ impl<F: Fetch> Directory<F> {
         }
     }
 
+    /// What it asks with, for the news' feeds (crate::radio::news): one request at a time.
+    pub fn fetcher(&self) -> &F {
+        &self.fetch
+    }
+
     /// The servers, listed again when old; on failure `all.api.radio-browser.info` alone (its
     /// DNS has every server).
     fn servers(&mut self) -> Vec<String> {

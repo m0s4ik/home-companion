@@ -32,7 +32,7 @@ pub struct Demo {
     pub night: bool,
     pub starting: bool,
     /// The Home Assistant page: 1 = a run in progress, 2 = "All set"… 7 = its Settings row, with
-    /// something to fix.
+    /// something to fix, 8 = another assistant.
     pub ha: u8,
     /// Home Assistant answers but does not find the satellite.
     pub lost: bool,
@@ -55,6 +55,8 @@ pub struct Demo {
     pub v02: &'static str,
     /// `--state intercom-…`: the intercom's window.
     pub intercom: Option<crate::intercom::Shown>,
+    /// `--state timers-from-room`, `ringing-from-room`: the first timer is another room's.
+    pub from_room: bool,
     /// `--state widget-intercom…`: how many other rooms there are, and the last message (heard
     /// or not yet).
     pub intercom_home: Option<(usize, Option<bool>)>,
@@ -103,15 +105,20 @@ pub struct Demo {
     pub player: &'static str,
     /// `--state board` (1), `board-confirm` (2), `board-empty` (3), `widget-custom*` (4),
     /// `board-talk` (5), `board-swipe` (6), `board-opening` (7): the board on sample data
-    /// (board_ui::demo_board), `board-away` (8): the board with Home Assistant not reachable.
+    /// (board_ui::demo_board), `board-away` (8): the board with Home Assistant not reachable;
+    /// `board-light` (9), `board-cover` (10), `board-media` (11), `board-climate` (12): their
+    /// controls.
     pub board: u8,
     /// `--state card-pose`: Home Assistant's card asks for a pose (the character's own
     /// "satisfied").
     pub card_pose: bool,
     /// `--state settings-conversation`: Language and voice with conversation mode on.
     pub conversation_mode: bool,
+    /// `--state memories-off`: the memories' page with the memory off.
+    pub memory_off: bool,
     /// `--state widget-radio*`, `radio`, `stations`, `more-full`: the sample favourites (2),
-    /// the first of them on air (1); none (0, `widget-radio-empty*`).
+    /// the first of them on air (1); none (0, `widget-radio-empty*`); the news on air (3,
+    /// `news-on`).
     pub radio: u8,
     /// How many favourites the radio's sample has (`--state widget-radio-1`, `radio-3`…); None:
     /// all of them.
@@ -140,7 +147,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 287] = [
+pub const DEMO_STATES: [&str; 300] = [
     "home",
     "cards",
     "cards-setup",
@@ -193,10 +200,13 @@ pub const DEMO_STATES: [&str; 287] = [
     "ha-fix",
     "ha-left",
     "ha-pick",
+    "ha-pick-assistant",
+    "ha-assistant",
     "ha-pick-model",
     "ha-pick-model-free",
     "ha-model-refused",
     "memories",
+    "memories-off",
     "shopping",
     "reminders",
     "scheduled",
@@ -255,6 +265,10 @@ pub const DEMO_STATES: [&str; 287] = [
     "intercom-message",
     "intercom-message-unheard",
     "intercom-record",
+    "far-bell",
+    "far-bell-asked",
+    "timers-from-room",
+    "ringing-from-room",
     "control-mic-switch",
     "mic-off-dnd",
     "mic-off-settings",
@@ -349,6 +363,8 @@ pub const DEMO_STATES: [&str; 287] = [
     "radio-long-3",
     "radio",
     "stations",
+    "news",
+    "news-on",
     "widget-intercom",
     "widget-intercom-one",
     "widget-intercom-two",
@@ -397,6 +413,10 @@ pub const DEMO_STATES: [&str; 287] = [
     "widget-custom",
     "widget-custom-line",
     "board-away",
+    "board-light",
+    "board-cover",
+    "board-media",
+    "board-climate",
     "card-pose",
     "settings-conversation",
     "camera-card",
@@ -751,6 +771,22 @@ impl Demo {
                 }),
                 ..home.clone()
             },
+            "far-bell" | "far-bell-asked" => Demo {
+                intercom: Some(crate::intercom::Shown::FarBell {
+                    asked: s == "far-bell-asked",
+                    stopping: false,
+                }),
+                ..home.clone()
+            },
+            "timers-from-room" => Demo {
+                from_room: true,
+                ..page("timers")
+            },
+            "ringing-from-room" => Demo {
+                phase: Phase::Ringing,
+                from_room: true,
+                ..home.clone()
+            },
             "intercom-record" => Demo {
                 intercom: Some(crate::intercom::Shown::Record { listening: true }),
                 ..home.clone()
@@ -959,6 +995,10 @@ impl Demo {
                     _ => recipe_ui::PAGE,
                 })
             },
+            "memories-off" => Demo {
+                memory_off: true,
+                ..page("memories")
+            },
             "update" => page("update"),
             "updating" => page(UPDATING),
             "poses" => page("poses"),
@@ -996,6 +1036,10 @@ impl Demo {
                 widget: Some(WidgetKind::Radio),
                 widget_cards: if s == "widget-radio-empty-line" { 2 } else { 0 },
                 ..home.clone()
+            },
+            "news" | "news-on" => Demo {
+                radio: if s == "news" { 1 } else { 3 },
+                ..page("news")
             },
             "radio" | "stations" => Demo {
                 radio: 1,
@@ -1136,21 +1180,27 @@ impl Demo {
                 ..page("ha")
             },
             "board" | "board-confirm" | "board-empty" | "board-intro" | "board-swipe"
-            | "board-away" => Demo {
-                board: match s {
-                    "board" => 1,
-                    "board-confirm" => 2,
-                    "board-swipe" => 6,
-                    "board-away" => 8,
-                    _ => 3,
-                },
-                dialog: if s == "board-intro" {
-                    "board-intro"
-                } else {
-                    ""
-                },
-                ..page("board")
-            },
+            | "board-away" | "board-light" | "board-cover" | "board-media" | "board-climate" => {
+                Demo {
+                    board: match s {
+                        "board" => 1,
+                        "board-confirm" => 2,
+                        "board-swipe" => 6,
+                        "board-away" => 8,
+                        "board-light" => 9,
+                        "board-cover" => 10,
+                        "board-media" => 11,
+                        "board-climate" => 12,
+                        _ => 3,
+                    },
+                    dialog: match s {
+                        "board-intro" => "board-intro",
+                        "board-light" | "board-cover" | "board-media" | "board-climate" => "tile",
+                        _ => "",
+                    },
+                    ..page("board")
+                }
+            }
             // Not golden ones: a conversation over the board (the face's ring, the bar); a
             // finger half way across to the next page; one pulling it in from the home's edge.
             "board-talk" => Demo {
@@ -1312,6 +1362,15 @@ impl Demo {
             "ha-pick-voice" => Demo {
                 pick: "voice",
                 ..page("ha-pick")
+            },
+            "ha-pick-assistant" => Demo {
+                pick: "assistant",
+                ..page("ha-pick")
+            },
+            // One of the user's answers, without the device's tools.
+            "ha-assistant" => Demo {
+                ha: 8,
+                ..page("ha")
             },
             "ha-pick-model" => Demo {
                 pick: "model",

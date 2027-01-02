@@ -36,6 +36,8 @@ fn ha_token_request_carries_the_choices() {
         &["todo.shopping".to_string(), "todo.bring_home".to_string()],
         &[],
         "Alfred Kitchen",
+        Some(true),
+        None,
     );
     // The same shape as the brain's contract (crates/brain/contract).
     let line = include_str!("../../../brain/contract/requests.jsonl")
@@ -78,6 +80,8 @@ fn contract_events_parse() {
     let got: Vec<BrainMsg> = contract(include_str!("../../../brain/contract/events.jsonl"))
         .into_iter()
         .filter(|v| !OWN.iter().any(|e| v["event"] == *e))
+        // A timer for another room is the core's (intercom/signals.rs).
+        .filter(|v| v["event"] != "timer" || v["to"].is_null())
         .map(|v| parse_event(v.clone()).unwrap_or_else(|| panic!("{v}")))
         .collect();
     assert_eq!(
@@ -352,7 +356,62 @@ fn contract_requests_match() {
     assert_eq!(req[27]["cmd"], "alarms.result");
     assert_eq!(briefing_now(23, "weather.home"), req[30]);
     assert_eq!(briefing_done(), req[31]);
-    assert_eq!(req.len(), 32);
+    // The memory switched off on the screen (the same request as at every token).
+    assert_eq!(
+        (&req[32]["cmd"], &req[32]["memory"]),
+        (&json!("ha.token"), &json!(false))
+    );
+    // A timer for another room (intercom/tests.rs).
+    assert_eq!(req[33]["cmd"], "timer.result");
+    assert_eq!(req[34]["cmd"], "intercom.signal");
+    // A reminder nobody in its room took (core/bells.rs).
+    assert_eq!(req[35]["cmd"], "job.here");
+    // Another assistant answers.
+    assert_eq!(
+        (&req[36]["cmd"], &req[36]["own_agent"]),
+        (&json!("ha.token"), &json!(false))
+    );
+    assert_eq!(req.len(), 37);
+}
+
+/// A settings file that cannot be read says nothing of the memory: the brain keeps what it has.
+#[test]
+fn a_broken_settings_file_does_not_switch_the_memory_on() {
+    let file = std::env::temp_dir().join(format!("hc-settings-brain-{}.toml", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let settings = crate::settings::Settings::in_file(file.clone());
+    let told = || {
+        let (memory, own) = settings.for_the_brain();
+        let r = ha_token_request("t", 1, "", "", &[], "it", &[], &[], "A", memory, own);
+        (r.get("memory").cloned(), r.get("own_agent").cloned())
+    };
+    let is = |b: bool| Some(json!(b));
+    assert_eq!(told(), (is(true), is(true)), "no file yet");
+    settings.save_memory(false);
+    assert_eq!(told(), (is(false), is(true)));
+    settings.save_assistant(&crate::ha::setup::Choice {
+        assistant: "p1".into(),
+        ..Default::default()
+    });
+    assert_eq!(told(), (is(false), is(false)));
+    std::fs::write(&file, "memory = false\nvolume = ").unwrap();
+    assert_eq!(told(), (None, None));
+    std::fs::write(&file, "memory = \"no\"").unwrap();
+    assert_eq!(told(), (None, is(true)));
+    std::fs::remove_file(&file).unwrap();
+    // One that is there and cannot be read.
+    std::fs::create_dir(&file).unwrap();
+    assert_eq!(told(), (None, None));
+    let _ = std::fs::remove_dir(&file);
+}
+
+#[test]
+fn a_bell_rung_before_the_wait_is_heard_once() {
+    let b = Bell::new();
+    b.ring();
+    b.ring();
+    assert!(b.wait(Duration::from_secs(5)));
+    assert!(!b.wait(Duration::from_millis(1)));
 }
 
 /// Home Assistant slow to answer about the commands for later holds up nothing else.

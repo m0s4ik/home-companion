@@ -328,6 +328,15 @@ fn remote_screen_from_the_screen() {
     let (b, states, _) = board_ui::demo_board(false);
     ui.tile_board.borrow_mut().states = states;
     ui.apply_board(b);
+    // The controls of a tile: a light's are seen and touched from there, a shutter's are not
+    // (each of them asks first).
+    for (tile, hidden) in [(0, None), (6, Some("confirm"))] {
+        ui.board_hold(board_ui::Place::Page(0), tile);
+        assert_eq!(w.get_dialog(), "tile");
+        assert_eq!(ui.remote_hidden_now(), hidden, "{tile}");
+        assert_eq!(ui.remote_accepts(epoch), hidden.is_none(), "{tile}");
+        w.set_dialog("");
+    }
     ui.board_tap(board_ui::Place::Page(0), 6);
     assert!(w.ask().get_ask_shown());
     assert_eq!(call("screen.frame", json!({}))["hidden"], "confirm");
@@ -357,6 +366,7 @@ fn remote_screen_from_the_screen() {
         ui.apply(UiCommand::Intercom(Some(View {
             shown,
             name: "Kitchen".into(),
+            what: String::new(),
         })))
     };
     for shown in [

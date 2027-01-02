@@ -104,13 +104,17 @@ chevron left of the switch), `Stepper`, `Chip`, `StationTile` (a station's initi
 radio's icon when the fonts cannot draw them; nothing is fetched), `TimerLine` (24 px between
 pause and cancel), `AlarmLine`, `ChatUser` / `ChatCharacter` (as tall as their text) / `ChatSeparator`, `Step`,
 `Dialog` (scrim, icon or an icon's path data, title, text, content, Cancel ring + gold action), `VolumeHud`,
-`ControlTile` and `LevelBar` (the control centre), `BoardTile` and `BoardGrid` (the board, §7). No shadows, no blur, no gradients over content (one 48 px fade at the top of the chat list).
+`ControlTile` and `LevelBar` (the control centre), `BoardTile`, `BoardGrid` and `TileControlView` (the board and its controls, §7). No shadows, no blur, no gradients over content (one 48 px fade at the top of the chat list).
 
 The **intercom** is a `Dialog` without a veil (`IntercomState`, texts in `ui/views.rs` `IntercomWindow`): Alfred
 listening and speaking stays in sight. Cross on the ones that only tell, a running line while something is awaited.
 A message's window has **Repeat** left of the gold Reply, narrower and plain (`cancel-small`), only while the core keeps
 its voice and is free to play it: it plays the message again, or stops it, and the window stays; the cross and a tap
 around it close it.
+The same window tells what **rings in another room** (a bell, "A timer in Kitchen"; "Kitchen: Pasta is ringing" where
+it was asked for) with Stop, which takes the width, and the cross, which closes only the card; after Stop a running line
+until that room is silent. It makes no sound, and is not shown over a bell of this device, nor in the night or on a
+screen put to sleep on purpose unless the timer was asked for there (then without waking that screen). Stop works from the remote screen too.
 While it rings, listens or is in a call the remote screen is hidden; a window that only tells stays there, but its
 Reply, and the widget's Call, Message, Tell everyone and Reply, do nothing from the browser (they open the room's
 microphone); Repeat and the widget's Listen, which only play, work from there too.
@@ -341,7 +345,8 @@ its ring and the gold fill) and No stays a target that wins.
   `[conversation] follow_up_seconds`, and a window nobody speaks in closes quietly; "Times in a row", a row shown only
   while the switch is on, with − and +, 1 to 10, 3 at first: how many such windows (a question of his within them counts
   as one) before the wake word is needed again; `conversation_mode` and `conversation_max` in settings.toml, both on the
-  browser panel too; Keep conversations.
+  browser panel too; Keep conversations; Memory, a switch, on at first, with what off means under the group (`memory` in
+  settings.toml, on the screen only).
 - **Volume** (`page == "volume"`, `pages/volume.slint`): the device's volume on the control centre's bar; no volume HUD
   over it.
 - **Screen**: night mode on/off, from, to; the compact home.
@@ -362,7 +367,9 @@ its ring and the gold fill) and No stays a target that wins.
   the AI, its model (`ha/setup/model.rs`: the options of the agent's own form in Home Assistant, the recommended one
   first; without a list, the one in use and the recommended one, and a line that says why; not changed while an MCP
   server of Home Assistant is not loaded, or the agent would lose its tools; newer instructions wait likewise, and are
-  tried again by themselves), speech-to-text, voice. Band: "Set up", "Check and repair" while something needs it, else "OK"; and Unlink. Not linked: the QR page below.
+  tried again by themselves), speech-to-text, voice. The assistant comes after the room: the character's own or another
+  pipeline of Home Assistant's, and with another the AI, model, speech-to-text and voice rows are not shown; with "Only
+  its own room" on its row opens nothing. Band: "Set up", "Check and repair" while something needs it, else "OK"; and Unlink. Not linked: the QR page below.
 - **Music** (AirPlay; its tile, card and page show only while something plays): cover 304 px, source, title, artist,
   album; transport in the action band. Without a title from the sender: "Audio playing". The radio has its own
   page instead (one page for it): while the radio is what plays, More's tile, the home's card and the widget
@@ -391,7 +398,8 @@ its ring and the gold fill) and No stays a target that wins.
 - **Stations** (`page == "stations"`, from the Radio page and from Settings → Widgets → Radio; no keyboard): chips
   scrolled sideways to the screen's edge (Favourites, the device's country, the genres), the list under them in
   rows of 92 px (the initials' tile 52, the name 28, "Jazz, lounge · 192 kbps" in `text-3`, the heart: gold for a
-  favourite, a tap adds or removes it). A tap on a row plays it. The country comes from the time zone's country in
+  favourite, a tap adds or removes it). A tap on a row plays it. Between the chips and the list, a row **News bulletin** with
+  its source opens the News page. The country comes from the time zone's country in
   tzdata's `zone.tab`, else the locale's region; the chip says "Your country" (no table of country names), and
   without a country it is "Popular" (the most voted everywhere). Lists come from Radio Browser through the core
   (`Command::Search`, at most 40), each with its request number: an answer to an older one is dropped; a list is
@@ -399,6 +407,10 @@ its ring and the gold fill) and No stays a target that wins.
   failed with **Try again**. 24 favourites at most: the heart then says so in a short line for 4 s.
   Radio and Stations stay while the radio plays (as the Music page with music on); else, left alone, they go home
   after a minute.
+- **News bulletin** (`page == "news"`, from Stations, in preview): a line that says how to ask, the sources as check rows (a feed typed in
+  the browser panel first, then the language's, then the others with their language; "about 3 min"), and at the bottom
+  **Listen**, or **Stop** with the bulletin's title while it is on (after it "from 14:06 yesterday", for one more than six
+  hours old). It stays as Radio and Stations do.
 - **Screen mirroring** (AirPlay from a phone or a tablet, `page == "mirror"`, `crates/home-companion/src/ui/mirror.rs`):
   opens by itself when a session starts (over any page; Home Assistant's view and the control centre close) and
   closes back to that page when it ends. The sender's video centred on the character's background, as large as it
@@ -485,6 +497,8 @@ its ring and the gold fill) and No stays a target that wins.
   conversation, newest first, with their date; the ones over the budget dimmed, found only when asked). Each fact: the
   cross asks "Delete?" in the row itself, a second tap deletes.
   Action band: Talk, **Forget all** (a dialog: everything the brain knows goes, reminders stay).
+  With Settings → Language and voice → Memory off: "Memory is off" and what that means in place of the lists (the
+  tile says it too); Forget all stays.
 - **Agenda** (`page == "agenda"`; `ui/agenda.rs` the model, `ui/screen/agenda_ui.rs`, `pages/agenda.slint`): the appointments of
   today and the six days after, a title for each day, one of several days on each of them, 40 at most (then a line says that there
   are more), "Busy" for one without a title, read by the brain in Home Assistant's calendars. With calendars
@@ -588,6 +602,23 @@ browser panel. Named "Board" ("Plancia" in Italian).
 - **A level** is sent when the finger lifts and at most every 300 ms while it drags. Let go, the bar stays where the
   finger left it (the tile waiting) until the entity's level is there or the 4 s are over, then shows the state; a
   touch taken away ends the drag where it was sent last.
+- **The controls** (`TileDialog`, dialog `"tile"`; preview): a tile held for 500 ms without moving (12 px; 8 along a
+  level's bar) opens them, and that press taps and sets nothing when it lifts. Only a tile that has some waits for the
+  hold (`BoardTileData.holds`); on the others it is the tap it is. `ui/board/controls.rs` says which (`offers`: by the
+  domain and what the entity says it can do), where (`controls`) and what each calls (`control_call`). A `Dialog`
+  without a veil, 864 px wide, centred as the questions: the tile's icon, name and state (gold), then rows of 88 px, 16
+  apart (a light or a fan that only goes on and off has none: its tap does it): **bars** (`surface-2` filled in `accent-deep`, the icon, the name, the value Tnum at the right end), **keys**
+  (ringed, an icon, a word where the icon is not enough), eight **colours** (64 px in cells of 96, the light's own
+  ringed), a thermostat's target (64 Light, its name under it, between − and +, 120 px), and on/off as the dialog's gold
+  button. A thermostat (`climate`, a button's domain) says its reading and mode on the tile ("20.5° · Heat"); a tap opens
+  the controls. What was just sent shows as done until Home Assistant tells (4 s at
+  most), so two touches of + are two steps. They close with the ✕, a tap outside, 20 s without an act, another page, a
+  conversation, a bell, and while Home Assistant is away. A cover's and a valve's ask first as their tile
+  does (the question takes their place, then they come back), a bar once, for where the finger lifted; **Stop asks
+  nothing while the cover moves**, and asks on a still one, which some motors would move). A touch that begins in their
+  first 400 ms does nothing. A cover's position goes only when the finger lifts. Under another dialog or a question they do
+  not open. The remote screen sees and touches them, but not those of a tile that asks first, which a hold from there
+  does not open.
 - **The question**: a cover, a valve (or a tile with "Ask first") asks before its call, in the house question's
   window (§5): the tile's icon in gold instead of the question mark, "Close Shutter?" (the verb from what the call
   does to the state it finds: open/close, turn on/off, play/pause, run, "Set … to 40%?" for a level), the page's

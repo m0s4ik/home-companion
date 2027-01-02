@@ -229,14 +229,17 @@ pub fn sendspin(
 pub fn radio(cfg: &Config, player: &audio::Player, core_tx: &Sender<CoreEvent>) -> Option<Radio> {
     cfg.radio.enabled.then(|| {
         let tx = core_tx.clone();
-        home_companion::radio::Radio::start(
+        let radio = home_companion::radio::Radio::start(
             &cfg.radio,
             player.clone(),
             Some(Settings::in_dir(&cfg.state_dir())),
             move |e| {
                 let _ = tx.send(CoreEvent::Radio(e));
             },
-        )
+        );
+        // Whose news, when no source is chosen.
+        radio.set_language(&cfg.character.language);
+        radio
     })
 }
 

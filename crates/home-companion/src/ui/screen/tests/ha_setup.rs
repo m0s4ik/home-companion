@@ -92,10 +92,10 @@ fn the_model_is_chosen_on_the_home_assistant_page() {
         ui.poll_ha();
     };
     let model = |m: Model| {
-        SetupEvent::Choices(Choices {
+        SetupEvent::Choices(Box::new(Choices {
             model: Some(Box::new(m)),
             ..Default::default()
-        })
+        }))
     };
     let ok = || {
         SetupEvent::Rows(vec![Row {
@@ -217,7 +217,7 @@ fn the_outcome_of_a_model_is_its_own() {
             id: id.into(),
             name: id.to_uppercase(),
         };
-        SetupEvent::Choices(Choices {
+        SetupEvent::Choices(Box::new(Choices {
             model: Some(Box::new(Model {
                 now: if unread { "" } else { "old" }.into(),
                 recommended: Some(if unread { "" } else { "old" }.into()),
@@ -230,7 +230,7 @@ fn the_outcome_of_a_model_is_its_own() {
                 ..Default::default()
             })),
             ..Default::default()
-        })
+        }))
     };
     let words = || -> Vec<String> {
         rx.try_iter()
@@ -294,7 +294,7 @@ fn the_outcome_of_a_model_is_its_own() {
     assert!(words()[0].starts_with("The model is changed"));
 
     // The list of the models: awaited until its own run is over, and then said not to have come.
-    tell(vec![SetupEvent::Choices(Choices::default())]);
+    tell(vec![SetupEvent::Choices(Box::default())]);
     run(&check, vec![model(true)]);
     let _ = asked();
     w.ha().invoke_ha_pick("model".into());
@@ -328,13 +328,13 @@ fn the_room_is_asked_before_the_first_setup() {
     ui.ha_page.borrow_mut().after_link = true;
     w.set_page("ha");
     events
-        .send(SetupEvent::Choices(Choices {
+        .send(SetupEvent::Choices(Box::new(Choices {
             room: vec![Pick {
                 id: "kitchen".into(),
                 name: "Kitchen".into(),
             }],
             ..Default::default()
-        }))
+        })))
         .unwrap();
     ui.poll_ha();
     assert_eq!(w.get_page(), "ha-pick");
@@ -419,7 +419,7 @@ fn the_setup_goes_on_after_the_restart() {
     assert_eq!(w.get_page(), "ha");
     assert!(!ui.settings.as_ref().unwrap().ha_resume(), "once");
     events
-        .send(SetupEvent::Choices(Choices {
+        .send(SetupEvent::Choices(Box::new(Choices {
             room: vec![Pick {
                 id: "kitchen".into(),
                 name: "Kitchen".into(),
@@ -429,7 +429,7 @@ fn the_setup_goes_on_after_the_restart() {
                 ..Default::default()
             },
             ..Default::default()
-        }))
+        })))
         .unwrap();
     ui.poll_ha();
     assert_eq!(w.get_page(), "ha", "the room is known");
@@ -800,4 +800,126 @@ fn find_view_per_outcome() {
         (st, rows.len(), line.as_str()),
         ("none", 0, "find_failed x")
     );
+}
+
+/// Settings → Language and voice → Memory: on at first; the switch is in the file at once (the
+/// brain is told from there), the setup has the tools read again, and the memories' page and tile
+/// say it in place of the list.
+#[test]
+fn the_memory_switch() {
+    use crate::ha::setup::{Setup, SetupCmd};
+    let (ui, dir, _rx) = headless_ui_rx("memory-switch");
+    let (setup, cmds, _events) = Setup::by_hand();
+    ui.set_ha_setup(setup);
+    let asked = || cmds.try_iter().filter(|c| *c == SetupCmd::Tools).count();
+    let w = &ui.screen;
+    {
+        let mut d = ui.desk.borrow_mut();
+        d.memories.present = true;
+        d.memories.tile = "6".into();
+    }
+    ui.show_memories();
+    assert!(w.settings().get_memory_on());
+    assert_eq!(w.brain().get_memories_off(), "");
+    assert_eq!(w.settings().get_tile_memories(), "6");
+    w.settings().invoke_memory_toggled(false);
+    assert!(!w.settings().get_memory_on());
+    assert!(!Settings::in_dir(&dir).memory(), "written at once");
+    assert_eq!(asked(), 1);
+    let off = ui.locale.borrow().text("memories_off").to_string();
+    assert_eq!(w.brain().get_memories_off(), off.as_str());
+    assert_eq!(w.settings().get_tile_memories(), off.as_str());
+    w.settings().invoke_memory_toggled(true);
+    assert!(Settings::in_dir(&dir).memory());
+    assert_eq!(asked(), 1);
+    assert_eq!(w.brain().get_memories_off(), "");
+    assert_eq!(w.settings().get_tile_memories(), "6");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Another assistant on the device: its row, the character's own AI and voice not shown meanwhile;
+/// chosen before the setup it is only kept; not to be chosen with "only its own room" on.
+#[test]
+fn another_assistant_is_chosen_on_the_home_assistant_page() {
+    use crate::ha::setup::{Choice, Choices, Pick, Setup, SetupCmd, SetupEvent};
+    use slint::Model as _;
+    let pick = |id: &str, name: &str| Pick {
+        id: id.into(),
+        name: name.into(),
+    };
+    let of = |assistant: &str, name: &str| Choices {
+        assistant: vec![pick("", ""), pick("p1", "Jarvis")],
+        assistant_name: name.into(),
+        ai: vec![pick("a", "Gemini"), pick("b", "Claude")],
+        stt: vec![pick("s1", "Cloud"), pick("s2", "Whisper")],
+        current: Choice {
+            assistant: assistant.into(),
+            ai: "b".into(),
+            stt: "s1".into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let kinds = |c: &Choices| -> Vec<(String, String)> {
+        let rows = ha_picks(c, |k| format!("[{k}]"));
+        rows.into_iter().map(|(k, _, now)| (k, now)).collect()
+    };
+    let own = ("assistant".to_string(), "[ha_choice_assistant_own]".into());
+    assert_eq!(kinds(&of("", ""))[0], own);
+    assert_eq!(kinds(&of("", "")).len(), 3);
+    let jarvis = [("assistant".to_string(), "Jarvis".to_string())];
+    assert_eq!(kinds(&of("p1", "Jarvis")), jarvis);
+    // Deleted in Home Assistant, nothing else to choose: still there, to go back.
+    let mut gone = of("p9", "Jarvis");
+    gone.assistant.truncate(1);
+    assert_eq!(kinds(&gone), jarvis);
+
+    let (ui, dir, _rx) = headless_ui_rx("ha-assistant");
+    let w = &ui.screen;
+    ui.end_loading();
+    ui.ha_linked.set(true);
+    let (setup, cmds, events) = Setup::by_hand();
+    ui.set_ha_setup(setup);
+    let asked = || -> Vec<SetupCmd> { cmds.try_iter().filter(|c| *c != SetupCmd::Usage).collect() };
+    let choose = SetupCmd::Choose("assistant".into(), "p1".into());
+    let tell = |c: Choices| {
+        events.send(SetupEvent::Choices(Box::new(c))).unwrap();
+        ui.poll_ha();
+    };
+    tell(of("", ""));
+    asked();
+    w.ha().invoke_ha_pick("assistant".into());
+    assert_eq!(w.get_page(), "ha-pick");
+    let rows = w.ha().get_ha_pick_rows();
+    assert_eq!(
+        rows.row_data(0).unwrap().name,
+        "Alfred (made for this device)"
+    );
+    assert!(rows.row_data(0).unwrap().on);
+    // Before the setup: kept, no run of it.
+    w.ha().invoke_ha_picked("p1".into());
+    assert_eq!(asked(), std::slice::from_ref(&choose));
+    assert!(!w.ha().get_ha_busy());
+    // Afterwards: the setup puts it on the satellite.
+    crate::ha::setup::State {
+        configured: true,
+        ..Default::default()
+    }
+    .save(&dir.join(crate::ha::setup::STATE_FILE))
+    .unwrap();
+    w.ha().invoke_ha_pick("assistant".into());
+    w.ha().invoke_ha_picked("p1".into());
+    assert_eq!(asked(), [choose]);
+    assert!(w.ha().get_ha_busy());
+
+    events.send(SetupEvent::Busy(false)).unwrap();
+    tell(of("", ""));
+    assert!(!w.ha().get_assistant_fixed());
+    super::room_lock_ui::tests::turned_on(&ui);
+    ui.render_ha();
+    assert!(w.ha().get_assistant_fixed());
+    w.set_page("home");
+    w.ha().invoke_ha_pick("assistant".into());
+    assert_eq!(w.get_page(), "home", "it opens nothing");
+    let _ = std::fs::remove_dir_all(&dir);
 }

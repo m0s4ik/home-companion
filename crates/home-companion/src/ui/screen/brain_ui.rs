@@ -156,6 +156,18 @@ impl<S: Screen> Ui<S> {
         }
     }
 
+    /// The memories' page and tile; with the memory off they say that, in place of what is stored.
+    pub(super) fn show_memories(&self) {
+        let mut mv = self.desk.borrow().memories.clone();
+        if !self.memory.get() {
+            mv.off = self.locale.borrow().text("memories_off").to_string();
+            if mv.present {
+                mv.tile = mv.off.clone();
+            }
+        }
+        self.screen.set_memories(&mv);
+    }
+
     pub(super) fn refresh_memories(&self) {
         if let Some(b) = &self.brain {
             b.ask("status");
@@ -196,6 +208,7 @@ impl<S: Screen> Ui<S> {
                 d.notice = None;
             }
         }
+        self.far_reminder_done(id, false);
         if id > 0
             && let Some(b) = &self.brain
         {
@@ -212,6 +225,7 @@ impl<S: Screen> Ui<S> {
             return;
         };
         self.desk.borrow_mut().reminders.retain(|r| r.0 != n.id);
+        self.far_reminder_done(n.id, snooze);
         if n.id > 0
             && let Some(b) = &self.brain
         {
@@ -284,6 +298,7 @@ impl<S: Screen> Ui<S> {
         let mut dnd: Option<Option<u64>> = None;
         let mut alarms: Vec<(u8, u8, u8)> = Vec::new();
         let mut house_cards: Vec<HouseEvent> = Vec::new();
+        let mut elsewhere: Vec<crate::intercom::Cmd> = Vec::new();
         let mut lock_present: Option<bool> = None;
         let mut lock_replies: Vec<(String, Option<serde_json::Value>)> = Vec::new();
         let mut later_replies: Vec<(serde_json::Value, Option<serde_json::Value>)> = Vec::new();
@@ -326,8 +341,7 @@ impl<S: Screen> Ui<S> {
                         "status" => {
                             mv.present = true;
                             let facts = a["facts"].as_i64().unwrap_or(0);
-                            mv.tile_known =
-                                l.text("tile_memories").replace("{n}", &facts.to_string());
+                            mv.tile_known = memories_count(&l, facts);
                             mv.tile = memories_tile(&l, &mv.tile_known, mv.confirm.len());
                             let mut lines = Vec::new();
                             if a["key"] != true {
@@ -335,7 +349,7 @@ impl<S: Screen> Ui<S> {
                             } else {
                                 lines.push(
                                     l.text("brain_status")
-                                        .replace("{facts}", &facts.to_string())
+                                        .replace("{facts}", &memories_count(&l, facts))
                                         .replace("{model}", a["model"].as_str().unwrap_or("")),
                                 );
                             }
@@ -500,6 +514,10 @@ impl<S: Screen> Ui<S> {
                     events_seen = true;
                 }
                 BrainMsg::Agenda { items, more } => agenda = Some((items, more)),
+                // For another room: the core has it shown there, or the brain sends it again.
+                BrainMsg::Notify(v) if v["to"].is_array() => {
+                    elsewhere.extend(crate::intercom::parse_reminder(&v));
+                }
                 BrainMsg::Notify(v) => {
                     let id = v["id"].as_i64().unwrap_or(0);
                     let kind = v["kind"].as_str().unwrap_or("reminder");
@@ -536,8 +554,7 @@ impl<S: Screen> Ui<S> {
             }
         }
         if changed {
-            let mv = self.desk.borrow().memories.clone();
-            self.screen.set_memories(&mv);
+            self.show_memories();
         }
         for (cmd, answer) in lock_replies {
             self.room_lock_reply(&cmd, answer.as_ref());
@@ -546,6 +563,9 @@ impl<S: Screen> Ui<S> {
             self.room_lock_brain(p);
             self.later_brain(p);
             self.agenda_brain(p);
+        }
+        for c in elsewhere {
+            self.send(UiEvent::Intercom(c));
         }
         for (secs, name) in timers {
             self.send(UiEvent::TimerStart(secs, name));
@@ -945,6 +965,15 @@ impl<S: Screen> Ui<S> {
 
 /// The memories tile in Altro: what waits to be confirmed comes first (the page is where it is
 /// done), else how many memories there are.
+/// "1 memory", "6 memories".
+pub(super) fn memories_count(l: &Locale, n: i64) -> String {
+    let key = match n {
+        1 => "tile_memories_one",
+        _ => "tile_memories",
+    };
+    l.text(key).replace("{n}", &n.to_string())
+}
+
 pub(super) fn memories_tile(l: &Locale, known: &str, to_confirm: usize) -> String {
     match to_confirm {
         0 => known.to_string(),

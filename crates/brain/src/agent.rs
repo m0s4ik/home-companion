@@ -71,6 +71,12 @@ pub struct Brain {
     /// When Home Assistant last read the tools over MCP (seconds since the epoch; 0 = not yet).
     tools_listed_at: std::sync::atomic::AtomicU64,
     memory: Mutex<Memory>,
+    /// The memory's switch on the body's screen (`memory` of `ha.token`): off, nothing is kept or
+    /// recalled and the facts stay as they are. Kept in the database, like the room lock.
+    memory_on: std::sync::atomic::AtomicBool,
+    /// The agent that answers is the device's own (`own_agent` of `ha.token`): only then are plain
+    /// commands done without it ([`Brain::do_directly`]).
+    own_agent: std::sync::atomic::AtomicBool,
     /// One memory job at a time.
     busy: Mutex<()>,
     /// The turns: the one going on (Home Assistant's transcript of the body's conversation,
@@ -110,9 +116,13 @@ pub struct Brain {
     alarms_wait: crate::radio::Waiting,
     /// The intercom tool's question to the body, and the voices on their way (intercom.rs).
     intercom_wait: crate::radio::Waiting,
+    /// The timers asked for another room, waiting for their `timer.result`.
+    timer_wait: crate::radio::Waiting,
     clips: crate::intercom::Clips,
     /// This device's satellite, its room and when it was asked.
     own_room: Mutex<Option<(String, String, std::time::Instant)>>,
+    /// The voice satellites as Home Assistant last said them: the body asks again when they change.
+    house: Mutex<Option<crate::intercom::Satellites>>,
     /// When the commands for later are looked at next (seconds; 0 = as soon as Home Assistant is
     /// known): see [`Brain::later_pass`].
     later_look_at: Mutex<i64>,
@@ -283,6 +293,7 @@ pub fn tools() -> Vec<ToolSpec> {
                           RFC 3339 time with the offset shown there. how: card_then_voice (default), \
                           card (only on the screen), voice (only when asked to be told aloud). \
                           repeat: 'once' (default), 'daily' or 'weekly' (same time). Say back the day and time. \
+                          room: only for another room ('ricordami in cucina alle 7 di…'). \
                           If the user did not say what to remind or when, ask first: never invent the \
                           text (not 'Promemoria per le 10').",
             parameters: obj(
@@ -290,7 +301,8 @@ pub fn tools() -> Vec<ToolSpec> {
                     "when": {"type": "string", "description": "RFC 3339, e.g. 2026-11-05T18:00:00+01:00"},
                     "text": {"type": "string", "description": "what to remind, short, in the user's language"},
                     "how": {"type": "string", "enum": ["card_then_voice", "card", "voice"]},
-                    "repeat": {"type": "string", "enum": ["once", "daily", "weekly"]}
+                    "repeat": {"type": "string", "enum": ["once", "daily", "weekly"]},
+                    "room": {"type": "string", "description": "the room to show it in, only when the user names another one; omit otherwise"}
                 }),
                 &["when", "text"],
             ),
@@ -637,6 +649,12 @@ impl Brain {
         if let Some(area) = &room_lock {
             log::info!(event = "brain_room_lock", area = area.as_str(); "the room lock is on: only {area} without the PIN");
         }
+        let memory_on = memory
+            .is_on()
+            .map_err(|e| format!("memory {}: its switch: {e}", cfg.memory.dir))?;
+        if !memory_on {
+            log::info!(event = "brain_memory"; "the memory is off");
+        }
         let ha = Arc::new(Ha::new(cfg.home_assistant.clone()));
         let ai = Client::new(cfg.ai.clone(), Some(ha.clone()));
         let (name, _) = persona(Path::new(&cfg.character_dir), &cfg.language);
@@ -650,6 +668,8 @@ impl Brain {
             device_name: Mutex::new(None),
             ai,
             memory: Mutex::new(memory),
+            memory_on: memory_on.into(),
+            own_agent: true.into(),
             busy: Mutex::new(()),
             turns: Mutex::new(Turns::default()),
             questions: Mutex::new(Questions::default()),
@@ -669,8 +689,10 @@ impl Brain {
             sounds_wait: crate::radio::Waiting::default(),
             alarms_wait: crate::radio::Waiting::default(),
             intercom_wait: crate::radio::Waiting::default(),
+            timer_wait: crate::radio::Waiting::default(),
             clips: crate::intercom::Clips::default(),
             own_room: Mutex::new(None),
+            house: Mutex::new(None),
             later_look_at: Mutex::new(0),
             later_making: Mutex::new(()),
             directing: Mutex::new(()),
@@ -907,6 +929,7 @@ impl Brain {
         };
         let t = left.min(Duration::from_secs(12));
         let r: Result<Value, String> = match call.name.as_str() {
+            name if self.memory_forbids(name) => Err(recall::MEMORY_OFF.into()),
             "remember" => self.remember(&call.args, session),
             "recall" => {
                 let m = self.mem();
@@ -1059,8 +1082,12 @@ impl Brain {
                     .and_then(Value::as_i64)
                     .unwrap_or(0);
                 let name = call.args.get("name").and_then(Value::as_str);
+                let room = call.args.get("room").and_then(Value::as_str).unwrap_or("");
                 match self.hub.get() {
                     _ if !(1..=86_400).contains(&secs) => Err("seconds: 1 to 86400".into()),
+                    Some(h) if !room.trim().is_empty() && h.subscribers() > 0 => {
+                        self.timer_in_room(h, secs, name, room)
+                    }
                     Some(h) if h.subscribers() > 0 => {
                         h.broadcast(&[crate::events::timer(secs, name)]);
                         log::info!(event = "brain_timer", seconds = secs; "timer of {secs} s to the device");
@@ -1120,7 +1147,12 @@ impl Brain {
 
     /// Closes the conversations quiet for `session_gap_minutes`: a summary, and the lasting facts
     /// through the gate (collect.rs). Conversations of commands only never reach the model.
+    /// With the memory off none is open ([`Brain::set_memory`]); what was said too long ago still goes.
     pub fn close_sessions(&self) {
+        if !self.memory_on() {
+            let _ = self.mem().prune(self.cfg.memory.keep_days, now());
+            return;
+        }
         let gap = self.cfg.memory.session_gap_minutes as i64 * 60;
         let ids = self.mem().sessions_to_close(gap, now()).unwrap_or_default();
         for id in ids {
@@ -1155,7 +1187,12 @@ impl Brain {
                 )
             };
             let residents = self.residents();
-            match self.extract(&ex, &known, &candidates, &residents, explicit.as_deref()) {
+            let found = self.extract(&ex, &known, &candidates, &residents, explicit.as_deref());
+            // Switched off while the model was reading it (and maybe on again): closed by that.
+            if !self.memory_on() || !self.mem().session_open(id).unwrap_or(true) {
+                return;
+            }
+            match found {
                 Ok((summary, ops)) => {
                     let user: Vec<String> = ex.iter().map(|e| e.user.clone()).collect();
                     let mut shown: Vec<Shown> = known

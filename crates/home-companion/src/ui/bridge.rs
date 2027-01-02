@@ -210,6 +210,7 @@ impl From<BoardTileFields> for sw::BoardTileData {
             level: t.level,
             curve: t.curve.into(),
             tappable: t.tappable,
+            holds: t.holds,
         }
     }
 }

@@ -146,6 +146,7 @@ fn the_question_gives_way() {
     ui.apply(UiCommand::Intercom(Some(crate::intercom::View {
         shown: crate::intercom::Shown::Incoming,
         name: "Kitchen".into(),
+        what: String::new(),
     })));
     assert_eq!(w.get_dialog(), "");
     ui.apply(UiCommand::Intercom(None));

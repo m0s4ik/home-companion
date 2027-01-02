@@ -358,8 +358,9 @@ pub fn parse_event(v: Value) -> Option<BrainMsg> {
     };
     Some(match v.get("event").and_then(Value::as_str)? {
         "notify" => BrainMsg::Notify(v),
+        // One for another room is the core's ([`crate::intercom::parse_far_timer`]).
         "timer" => match v.get("seconds").and_then(Value::as_u64) {
-            Some(s) if s > 0 => {
+            Some(s) if s > 0 && v.get("to").is_none() => {
                 BrainMsg::Timer(s, timer_name(v.get("name").and_then(Value::as_str)))
             }
             _ => return None,
@@ -668,16 +669,56 @@ impl BrainPort for Ordered {
 }
 
 /// How often the body hands its Home Assistant token to the brain (access tokens last 30 min;
-/// the body refreshes them a minute before they expire): every minute, so a restarted brain
+/// the body refreshes them two minutes before they expire): every minute, so a restarted brain
 /// has it again soon (a local message; the refresh itself only when due).
 const TOKEN_EVERY: Duration = Duration::from_secs(60);
+
+/// Wakes a thread of its own before its time.
+pub struct Bell {
+    rung: Mutex<bool>,
+    cv: std::sync::Condvar,
+}
+
+impl Bell {
+    pub const fn new() -> Bell {
+        Bell {
+            rung: Mutex::new(false),
+            cv: std::sync::Condvar::new(),
+        }
+    }
+
+    pub fn ring(&self) {
+        *self.rung.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.cv.notify_all();
+    }
+
+    /// Until it is rung (also before this call), at most `most`. True: it was.
+    pub fn wait(&self, most: Duration) -> bool {
+        let rung = self.rung.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut rung, _) = self
+            .cv
+            .wait_timeout_while(rung, most, |r| !*r)
+            .unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *rung)
+    }
+}
+
+impl Default for Bell {
+    fn default() -> Bell {
+        Bell::new()
+    }
+}
+
+/// The settings have something new for the brain: [`feed_ha_token`] hands it over at once.
+pub static TOKEN_NOW: Bell = Bell::new();
 
 /// The body's Home Assistant token for the brain (`ha.token`), now and every few minutes, on
 /// its own thread: the brain uses the QR link's tokens and needs none of its own. A long-lived
 /// token (`token_file`) is passed on as valid for 15 min, so it is handed over again in time.
 /// With the token go Home Assistant's address and the satellite the setup found
 /// (`<state_dir>/ha-setup.json`), so brain.toml needs neither, and the language in use (the
-/// one chosen on the screen, read again each time from `settings`; else `language`).
+/// one chosen on the screen, read again each time from `settings`; else `language`). The memory's
+/// switch and who answers go with it, as soon as they change ([`TOKEN_NOW`]).
 pub fn feed_ha_token(
     path: PathBuf,
     auth: std::sync::Arc<crate::ha::auth::Auth>,
@@ -691,6 +732,7 @@ pub fn feed_ha_token(
         .name("brain-token".into())
         .spawn(move || {
             let mut told = None;
+            let mut handed = None;
             let mut last_exp = 0u64;
             loop {
                 let token = match auth.linked_tokens() {
@@ -704,6 +746,7 @@ pub fn feed_ha_token(
                     Ok(None) => auth.access_token().map(|t| (t, now_secs() + 900)),
                     Err(e) => Err(e),
                 };
+                let (memory, own_agent) = settings.for_the_brain();
                 let sent = match token {
                     Ok((token, expires_at)) => request(&path, &{
                         let st = crate::ha::setup::State::load(&setup_state);
@@ -718,6 +761,8 @@ pub fn feed_ha_token(
                             &settings.lists(),
                             &settings.calendars(),
                             &name,
+                            memory,
+                            own_agent,
                         )
                     })
                     .is_some_and(|a| a.get("ok") == Some(&Value::Bool(true))),
@@ -732,7 +777,12 @@ pub fn feed_ha_token(
                     }
                     told = Some(sent);
                 }
-                std::thread::sleep(if sent {
+                if sent && handed != memory {
+                    handed = memory;
+                    // What the agent always knows is another thing now.
+                    crate::ha::memory::CONTEXT_NOW.ring();
+                }
+                TOKEN_NOW.wait(if sent {
                     TOKEN_EVERY
                 } else {
                     Duration::from_secs(10)
@@ -743,7 +793,8 @@ pub fn feed_ha_token(
 
 /// The `ha.token` request: the token with Home Assistant's address, the satellite, the allowed
 /// addresses, the language, the lists and calendars the user chose on the screen (empty =
-/// all of them) and the device's name (Home Assistant calls its tools so).
+/// all of them), the device's name (Home Assistant calls its tools so), the memory's switch and
+/// whether the device's own agent answers (None = not known: not said, the brain keeps what it has).
 #[allow(clippy::too_many_arguments)]
 pub fn ha_token_request(
     token: &str,
@@ -755,10 +806,18 @@ pub fn ha_token_request(
     lists: &[String],
     calendars: &[String],
     name: &str,
+    memory: Option<bool>,
+    own_agent: Option<bool>,
 ) -> Value {
-    json!({"cmd": "ha.token", "token": token, "expires_at": expires_at, "url": url,
+    let mut r = json!({"cmd": "ha.token", "token": token, "expires_at": expires_at, "url": url,
            "satellite_entity": satellite, "allow": allow, "language": language,
-           "lists": lists, "calendars": calendars, "name": name})
+           "lists": lists, "calendars": calendars, "name": name});
+    for (k, v) in [("memory", memory), ("own_agent", own_agent)] {
+        if let Some(v) = v {
+            r[k] = json!(v);
+        }
+    }
+    r
 }
 
 /// What the brain says about its tools (Settings → Home Assistant): None = it does not answer.
@@ -779,6 +838,8 @@ pub fn brain_info() -> Option<crate::ha::setup::BrainInfo> {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string(),
+        // A brain from before the switch: on.
+        memory: st.get("memory").and_then(Value::as_bool).unwrap_or(true),
     })
 }
 

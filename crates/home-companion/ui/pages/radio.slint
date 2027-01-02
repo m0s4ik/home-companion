@@ -6,7 +6,7 @@
 import { Feedback, Icon, PillButton } from "../design/buttons.slint";
 import { Icons } from "../design/icons.slint";
 import { MusicBar, MusicOffPill } from "../design/levels.slint";
-import { PageHeader, ScrollFade, Separator } from "../design/page.slint";
+import { Group, PageHeader, Row, ScrollFade, Separator } from "../design/page.slint";
 import { RadioTabs, StationCell, StationTile } from "../design/stations.slint";
 import { Fit, Grid, Theme } from "../design/tokens.slint";
 import { AppState } from "../state/app.slint";
@@ -276,8 +276,31 @@ export component RadioPage inherits Rectangle {
     }
 }
 
+// A short line over the page's bottom: what the radio refused.
+component RadioNotice inherits Rectangle {
+    if RadioState.radio-notice != "": Rectangle {
+        x: Grid.col-cx - self.width / 2;
+        y: Grid.screen-height - 112px;
+        width: notice-text.preferred-width + 56px;
+        height: 64px;
+        border-radius: 32px;
+        background: Theme.surface-2;
+        border-width: max(1px, 1phx);
+        border-color: Theme.line;
+        notice-text := Text {
+            x: 28px;
+            height: parent.height;
+            text: RadioState.radio-notice;
+            font-size: Fit.text(22px);
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+    }
+}
+
 // Stations: lists ready to choose from (no keyboard): the favourites, the device's
-// country, the genres; a tap plays a station, the heart keeps it. The rows scroll.
+// country, the genres; a tap plays a station, the heart keeps it. The rows scroll. Above them
+// the news: their source, and the way to their page.
 export component StationsPage inherits Rectangle {
     PageHeader {
         x: Grid.col-x;
@@ -324,6 +347,22 @@ export component StationsPage inherits Rectangle {
             }
         }
     }
+    Group {
+        x: Grid.col-x;
+        y: 180px;
+        width: Grid.col-width;
+        height: 76px;
+        Row {
+            width: parent.width;
+            first: true;
+            icon: Icons.newspaper-28;
+            label: AppState.t.news;
+            value: RadioState.news-source != "" ? RadioState.news-source : AppState.t.news-choose;
+            clicked => {
+                AppState.page = "news";
+            }
+        }
+    }
     // What the list says when it has no rows.
     property <string> said: RadioState.stations-state == "loading" ? AppState.t.radio-loading
         : RadioState.stations-state == "empty" ? AppState.t.radio-empty
@@ -332,7 +371,7 @@ export component StationsPage inherits Rectangle {
         : RadioState.stations-state == "failed" ? AppState.t.radio-failed : "";
     if self.said != "": Text {
         x: Grid.col-x + 24px;
-        y: 220px;
+        y: 304px;
         width: Grid.col-width - 48px;
         text: parent.said;
         font-size: Fit.text(28px);
@@ -341,7 +380,7 @@ export component StationsPage inherits Rectangle {
     }
     if RadioState.stations-state == "offline" || RadioState.stations-state == "failed": Text {
         x: Grid.col-x + 24px;
-        y: 268px;
+        y: 352px;
         width: Grid.col-width - 48px;
         text: AppState.t.radio-offline-text;
         font-size: Fit.text(24px);
@@ -350,7 +389,7 @@ export component StationsPage inherits Rectangle {
     }
     if RadioState.stations-state == "offline" || RadioState.stations-state == "failed": PillButton {
         x: Grid.col-x + 24px;
-        y: 324px;
+        y: 408px;
         width: 220px;
         label: AppState.t.radio-retry;
         primary: true;
@@ -360,7 +399,7 @@ export component StationsPage inherits Rectangle {
     }
     if RadioState.stations-state == "ready": stations-flick := Flickable {
         x: Grid.col-x + 24px;
-        y: 184px;
+        y: 268px;
         width: Grid.col-width - 48px;
         height: Grid.screen-height - self.y;
         viewport-height: max(self.height, RadioState.stations-rows.length * 92px + 48px);
@@ -432,24 +471,80 @@ export component StationsPage inherits Rectangle {
         x: Grid.col-x + 24px;
         y: Grid.screen-height - self.height;
         width: Grid.col-width - 48px;
-        more: RadioState.stations-rows.length * 92px > Grid.screen-height - 184px;
+        more: RadioState.stations-rows.length * 92px > Grid.screen-height - 268px;
     }
-    if RadioState.radio-notice != "": Rectangle {
-        x: Grid.col-cx - self.width / 2;
-        y: Grid.screen-height - 112px;
-        width: notice-text.preferred-width + 56px;
-        height: 64px;
-        border-radius: 32px;
-        background: Theme.surface-2;
-        border-width: max(1px, 1phx);
-        border-color: Theme.line;
-        notice-text := Text {
-            x: 28px;
-            height: parent.height;
-            text: RadioState.radio-notice;
-            font-size: Fit.text(22px);
-            color: Theme.text;
-            vertical-alignment: center;
+    RadioNotice { }
+}
+
+// News: where the spoken news come from, a tap picks; Listen plays the newest bulletin.
+export component NewsPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: AppState.t.news;
+        clock: AppState.clock;
+        back => {
+            AppState.page = "stations";
         }
     }
+    Flickable {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        width: Grid.col-width;
+        height: Grid.page-height;
+        content-height: max(self.height, news-col.preferred-height + 24px);
+        news-col := VerticalLayout {
+            alignment: start;
+            spacing: 16px;
+            Text {
+                text: AppState.t.news-hint;
+                font-size: Fit.text(20px);
+                color: Theme.text-3;
+                wrap: word-wrap;
+            }
+            Group {
+                height: RadioState.news-rows.length * 76px;
+                for r[i] in RadioState.news-rows: Row {
+                    y: i * 76px;
+                    width: parent.width;
+                    first: i == 0;
+                    label: r.name;
+                    value: r.detail;
+                    kind: "check";
+                    on: r.on;
+                    clicked => {
+                        RadioState.radio-action("news-source", r.key);
+                    }
+                }
+            }
+        }
+    }
+    ScrollFade {
+        x: Grid.col-x;
+        y: Grid.page-y + Grid.page-height - self.height;
+        width: Grid.col-width;
+        more: news-col.preferred-height > Grid.page-height;
+    }
+    if RadioState.news-source != "": listen := PillButton {
+        x: Grid.col-x + 24px;
+        y: Grid.band-y + (Grid.slot-height - self.height) / 2;
+        width: 220px;
+        label: RadioState.news-on ? AppState.t.news-stop : AppState.t.news-listen;
+        primary: !RadioState.news-on;
+        clicked => {
+            RadioState.radio-action(RadioState.news-on ? "stop" : "news", "");
+        }
+    }
+    if RadioState.news-on: Text {
+        x: Grid.col-x + 24px + 220px + 24px;
+        y: Grid.band-y;
+        width: Grid.col-width - 48px - 220px - 24px;
+        height: Grid.slot-height;
+        text: RadioState.news-line;
+        font-size: Fit.text(24px);
+        color: Theme.text-2;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    RadioNotice { }
 }

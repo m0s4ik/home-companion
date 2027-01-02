@@ -16,7 +16,7 @@ pub struct Peer {
 }
 
 /// A signal received.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Signal {
     pub kind: String,
     pub call: String,
@@ -26,6 +26,9 @@ pub struct Signal {
     pub why: String,
     /// How long a message's voice is, its chime included (0: not said, by an older companion).
     pub length_ms: u64,
+    /// A timer's length, and its name ([`super::Bells`]).
+    pub seconds: u64,
+    pub text: String,
 }
 
 /// An event of the hub's subscription as a signal (None: another event, or malformed).
@@ -61,6 +64,11 @@ pub fn parse_signal(msg: &Value) -> Option<Signal> {
         to,
         why: s("why", 20),
         length_ms: d.get("length_ms").and_then(Value::as_u64).unwrap_or(0),
+        seconds: d.get("seconds").and_then(Value::as_u64).unwrap_or(0),
+        text: match d.get("kind").and_then(Value::as_str) {
+            Some("remind") => s("text", reminders::WORDS),
+            _ => s("text", bells::TEXT),
+        },
     })
 }
 
@@ -102,6 +110,40 @@ pub fn parse_ask(v: &Value) -> Option<(i64, Action, Peer)> {
     }
     let name = crate::feeds::clean_text(v.get("room").and_then(Value::as_str).unwrap_or(""), 80);
     Some((v.get("id")?.as_i64()?, action, Peer { entities, name }))
+}
+
+/// The brain's `timer` event for another room (one without `to` is this device's own).
+pub fn parse_far_timer(v: &Value) -> Option<Cmd> {
+    if v.get("event").and_then(Value::as_str) != Some("timer") {
+        return None;
+    }
+    let to: Vec<String> = (v.get("to")?.as_array()?.iter())
+        .filter_map(Value::as_str)
+        .map(String::from)
+        .collect();
+    Some(Cmd::Timer {
+        id: v.get("id")?.as_i64()?,
+        to,
+        seconds: v.get("seconds")?.as_u64().filter(|s| *s > 0)?,
+        name: crate::brain_link::timer_name(v.get("name").and_then(Value::as_str)),
+    })
+}
+
+/// The brain's `notify` event of a reminder for another room.
+pub fn parse_reminder(v: &Value) -> Option<Cmd> {
+    let to = v.get("to")?.as_array()?.iter().filter_map(Value::as_str);
+    Some(Cmd::Remind {
+        job: v.get("id")?.as_i64()?,
+        to: to.map(String::from).collect(),
+        text: v.get("text")?.as_str()?.to_string(),
+        due: v.get("due_at").and_then(Value::as_i64).unwrap_or(0),
+    })
+}
+
+/// The answer to [`parse_far_timer`]'s: set there, or here because nobody there took it.
+pub fn timer_result(id: i64, there: bool) -> Value {
+    let whose = if there { "there" } else { "here" };
+    json!({"cmd": "timer.result", "id": id, "result": {"set": whose}})
 }
 
 /// The brain says that the other rooms may have changed: to be asked again.

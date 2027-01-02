@@ -26,8 +26,7 @@ fn sig(kind: &str, call: &str) -> Signal {
         from: THERE.into(),
         from_name: "Kitchen".into(),
         to: vec![ME.into()],
-        why: String::new(),
-        length_ms: 0,
+        ..Default::default()
     }
 }
 
@@ -510,6 +509,38 @@ fn signals_and_requests_from_outside() {
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
     assert!(req.contains(&result_request(14, Ok("Kitchen".into()))));
+    let timers: Vec<Cmd> = lines.iter().filter_map(parse_far_timer).collect();
+    assert_eq!(
+        timers,
+        [Cmd::Timer {
+            id: 31,
+            to: vec!["assist_satellite.kitchen".into()],
+            seconds: 600,
+            name: Some("Pasta".into()),
+        }],
+        "not the ones of this device"
+    );
+    assert!(req.contains(&timer_result(31, true)));
+    assert_eq!(timer_result(1, false)["result"]["set"], "here");
+    // A reminder for another room; one for this device is the screen's.
+    let due = json!({"event": "notify", "id": 5, "kind": "reminder", "text": "The oven",
+        "due_at": 9, "to": [THERE], "room": "Kitchen"});
+    assert_eq!(
+        parse_reminder(&due),
+        Some(Cmd::Remind {
+            job: 5,
+            to: vec![THERE.into()],
+            text: "The oven".into(),
+            due: 9,
+        })
+    );
+    assert_eq!(parse_reminder(&json!({"id": 5, "text": "x"})), None);
+    // Another companion's timer, as the brain fires it.
+    let timer = json!({"kind": "timer", "call": "c", "from": THERE, "to": [ME], "seconds": 600,
+        "text": format!("Pas\u{202e}ta {}", "x".repeat(60))});
+    let timer = parse_signal(&ev(timer)).unwrap();
+    assert_eq!((timer.seconds, timer.text.chars().count()), (600, 40));
+    assert!(timer.text.starts_with("Pasta x"));
     assert_eq!(result_request(1, Err("busy"))["result"]["error"], "busy");
 }
 

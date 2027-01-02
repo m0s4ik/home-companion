@@ -422,5 +422,19 @@ long, `busy` when too many wait). A call goes `ring`, `ringing` (the other devic
 `accept`, `decline` or `busy`; in it `talk` comes before each recording, `pass` is a turn in which nobody spoke,
 `hangup` ends it. The recordings themselves are never in the event.
 
+Timers use it too (in preview): `timer` asks a room for one (`seconds`, and `text`, its name), `timer_set` says it was
+taken, `kept` and `timer_cancel` say whose it is. `rings` tells every room that a timer rings in `from` (`why: asked`, and its
+name in `text`, only to the room that asked for it: two events then), `ring_over` that it is over, and `stop` stops it
+from another room. `remind` has a room show a reminder (at first, and in the two tries that follow within seconds, `text` is its words; `remind_what` asks for them
+again) and `remind_shown` says that it does. Home Assistant's recorder keeps these events: to leave them out see [Privacy](design.md#11-privacy). So "the oven timer rings" can also flash a light:
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: home_companion_intercom
+    event_data:
+      kind: rings
+```
+
 To say something in a room from an automation use Home Assistant's own `assist_satellite.announce`: Alfred is a
 satellite like the others.

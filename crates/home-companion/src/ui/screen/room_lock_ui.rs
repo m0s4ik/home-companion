@@ -71,6 +71,7 @@ const LOCK_PAGES: &[(&str, bool)] = &[
     ("music", true),
     ("radio", true),
     ("stations", true),
+    ("news", true),
     ("sounds", true),
     ("what", true),
     ("camera", true),
@@ -121,6 +122,8 @@ const LOCK_DIALOGS: &[(&str, bool)] = &[
     ("photo-delete", true),
     ("update-result", true),
     ("board-intro", true),
+    // What the board's tiles, free too, do already.
+    ("tile", true),
     // Someone is at the door, not in the settings: they answer for themselves.
     ("panel-ask", true),
     ("remote-ask", true),

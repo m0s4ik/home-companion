@@ -17,7 +17,7 @@ mod sounds;
 mod widget;
 
 use super::brain_ui::memory_answer;
-use super::brain_ui::{memories_tile, memory_lines};
+use super::brain_ui::{memories_count, memories_tile, memory_lines};
 use super::control_ui::usage_view;
 use super::figure::home_look_of;
 use super::figure::{CORD_CLIPS, HomeMoment, home_state_of};

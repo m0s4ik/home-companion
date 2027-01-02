@@ -13,6 +13,15 @@ export struct RadioStation {
     favourite: bool,
 }
 
+// A source of news on the News page.
+export struct NewsRow {
+    key: string,
+    name: string,
+    // "about 3 min", with its language when it is another one.
+    detail: string,
+    on: bool,
+}
+
 export global RadioState {
     // ---- The radio (ui/radio_view.rs). `radio-on`: it is what plays (paused too): the music's
     // ways (More's tile, the home's card) open the Radio page instead of the Music page.
@@ -40,7 +49,14 @@ export global RadioState {
     in property <[RadioStation]> stations-rows;
     // A short line over the Stations page (24 favourites at most), "" none.
     in property <string> radio-notice;
+    // The News page, from the Stations page's row: where the news come from ("" to choose), the
+    // sources, what goes on (`news-on`: they play or are being looked for; its line).
+    in property <string> news-source;
+    in property <[NewsRow]> news-rows;
+    in property <bool> news-on: false;
+    in property <string> news-line;
     // What the radio's controls ask: ("play", key) ("toggle", "") ("next", "") ("previous", "")
-    // anywhere; on the Stations page ("chip", i) ("row", i) ("heart", i) ("retry", "").
+    // anywhere; on the Stations page ("chip", i) ("row", i) ("heart", i) ("retry", "");
+    // on the News page ("news", "") ("news-source", key) ("stop", "").
     callback radio-action(string, string);
 }

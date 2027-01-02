@@ -66,8 +66,8 @@ fn from_there(kind: &str) -> UiEvent {
         from: THERE.into(),
         from_name: "Kitchen".into(),
         to: vec![HERE.into()],
-        why: String::new(),
         length_ms: if kind == "message" { 900 } else { 0 },
+        ..Default::default()
     }))
 }
 fn message() -> UiEvent {
@@ -81,8 +81,8 @@ fn third_message() -> UiEvent {
         from: "assist_satellite.attic".into(),
         from_name: "Attic".into(),
         to: vec![HERE.into()],
-        why: String::new(),
         length_ms: 1400,
+        ..Default::default()
     }))
 }
 fn ring() -> UiEvent {
@@ -1429,4 +1429,39 @@ fn a_message_that_waits_for_another_one_is_kept_in_do_not_disturb() {
     let window = window.flatten().unwrap();
     assert_eq!(Some(window.shown), message_window(false, true));
     assert_eq!(window.name, "Attic");
+}
+
+/// "Basta" with the card of the kitchen's bell on the screen and nothing that sounds here: that
+/// bell stops. "Grazie" is no stop, and with music on it is for the music.
+#[test]
+fn a_bare_stop_silences_the_bell_of_the_other_room() {
+    fn rings() -> UiEvent {
+        UiEvent::Intercom(Cmd::Signal(Signal {
+            kind: "rings".into(),
+            call: "c9".into(),
+            from: THERE.into(),
+            to: vec![HERE.into()],
+            ..Default::default()
+        }))
+    }
+    for (word, stops) in [("basta", true), ("stop", true), ("grazie", false)] {
+        let r = run_setup(
+            Setup::new(
+                sc(vec![Step::Sleep { ms: 5500 }, Step::Disconnect]),
+                vec![
+                    press(When::View(Phase::Home), 0, rooms),
+                    press(When::Ms(50), 0, rings),
+                    press(When::Ms(300), 0, talk),
+                ],
+            )
+            .utts(vec![Utt::says(word)]),
+        );
+        let bell = Shown::FarBell {
+            asked: false,
+            stopping: false,
+        };
+        assert_eq!(shown(&r)[0], Some(bell), "{word}");
+        let n = signals(&r).iter().filter(|s| *s == "stop").count();
+        assert_eq!(n > 0, stops, "{word}: {:?}", signals(&r));
+    }
 }

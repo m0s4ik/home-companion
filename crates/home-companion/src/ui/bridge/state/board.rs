@@ -72,6 +72,57 @@ macro_rules! methods {
             self.global::<$m::BoardState>()
                 .on_board_tapped(move |w, i| f(w.into(), i))
         }
+        fn on_board_held(&self, f: impl Fn(String, i32) + 'static) {
+            self.global::<$m::BoardState>()
+                .on_board_held(move |w, i| f(w.into(), i))
+        }
+        fn set_sheet(
+            &self,
+            icon: &str,
+            name: &str,
+            status: &str,
+            controls: &[(board::controls::Control, String)],
+        ) {
+            use board::controls::{Look, height};
+            let state = self.global::<$m::BoardState>();
+            state.set_sheet_icon(icon.into());
+            state.set_sheet_name(name.into());
+            state.set_sheet_status(status.into());
+            let power = controls.iter().find(|(c, _)| c.look == Look::Power);
+            state.set_sheet_power(power.map_or("", |(c, _)| c.label.as_str()).into());
+            let all: Vec<_> = controls.iter().map(|(c, _)| c.clone()).collect();
+            state.set_sheet_height(height(&all) as f32);
+            let rows: Vec<$m::TileControl> = controls
+                .iter()
+                .filter(|(c, _)| c.look != Look::Power)
+                .map(|(c, path)| $m::TileControl {
+                    id: c.id.into(),
+                    arg: c.arg,
+                    look: c.look.key().into(),
+                    icon: path.as_str().into(),
+                    label: c.label.as_str().into(),
+                    value: c.value.as_str().into(),
+                    level: c.level.map_or(-1, i32::from),
+                    on: c.on,
+                    ink: Color::from_argb_encoded(0xff00_0000 | c.rgb),
+                    x: c.x as f32,
+                    y: c.y as f32,
+                    w: c.w as f32,
+                    h: c.h as f32,
+                })
+                .collect();
+            // A level sent while it drags redraws the bar under the finger.
+            let same = |a: &$m::TileControl, b: &$m::TileControl| {
+                (&a.id, a.arg, &a.look) == (&b.id, b.arg, &b.look)
+            };
+            if !update_rows(&state.get_sheet_controls(), &rows, same) {
+                state.set_sheet_controls(model!(rows));
+            }
+        }
+        fn on_sheet_act(&self, f: impl Fn(String, i32, bool) + 'static) {
+            self.global::<$m::BoardState>()
+                .on_sheet_act(move |id, v, done| f(id.into(), v, done))
+        }
         fn on_board_level(&self, f: impl Fn(String, i32, i32, bool) + 'static) {
             self.global::<$m::BoardState>()
                 .on_board_level(move |w, i, v, done| f(w.into(), i, v, done))

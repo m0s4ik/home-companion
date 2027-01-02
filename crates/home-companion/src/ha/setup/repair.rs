@@ -177,21 +177,36 @@ pub fn repair(
     let r = address::wyoming(api, &seen, st, body);
     save(st);
     r?;
+    // Before Home Assistant reads them: what it then has is this, or newer.
+    let tools = brain().map(|b| b.tools_hash);
     let r = address::mcp(api, &seen, st, body, brain);
     save(st);
     r?;
-    if let Some(b) = brain() {
-        st.tools_hash = b.tools_hash;
+    if let Some(tools) = tools {
+        st.tools_hash = tools;
         save(st);
     }
+    // Changed meanwhile (the memory switched on or off during the repair): read again.
+    match worker::follow_tools(api, st, &brain()) {
+        Ok(true) => save(st),
+        Ok(false) => {}
+        Err(e) => log::warn!(event = "ha_setup"; "the tools: {e}"),
+    }
     seen = read(api)?;
+    if body.other() && forced("agent") {
+        other::ask(&seen, st, body);
+    }
+    let waits = other::settle(api, &seen, st, body, forced("agent"), &save);
+    save(st);
+    let waits = waits?;
     progress(&rows_of(api, &seen, st, body, brain, &mut cache));
 
-    // 3. The agent, under the AI (if there is one).
+    // 3. The agent, under the AI (if there is one). With another assistant chosen ([`other`])
+    // neither it nor the pipeline is made, or touched where there is one.
     // Without the tools' integration there is nothing to give it yet: the next run makes it.
     let mut agent: Option<String> = None;
     if let Some(ai) = find_ai(&seen, st, &body.choice.ai)
-        .filter(|_| !st.mcp_entry.is_empty())
+        .filter(|_| !st.mcp_entry.is_empty() && !body.other())
         .cloned()
     {
         let ai_id = s(&ai, "entry_id").to_string();
@@ -278,6 +293,14 @@ pub fn repair(
             return Err("agent: no entity".into());
         }
     }
+    // Not before: bringing the body's own agent up to date forgets what waited.
+    if let Some(server) = waits {
+        st.wait_for(server);
+        save(st);
+    } else if body.other() && !st.agent_waits.is_empty() {
+        st.agent_waits.clear();
+        save(st);
+    }
     seen = read(api)?;
     cache = AgentCache::default();
     progress(&rows_of(api, &seen, st, body, brain, &mut cache));
@@ -287,6 +310,7 @@ pub fn repair(
     let seal_pipeline = sealing && agent.is_some();
     let want_agent = agent.unwrap_or_else(|| DEFAULT_AGENT.to_string());
     match seen.pipeline(&st.pipeline).cloned() {
+        _ if body.other() => {}
         Some(p) => {
             let engine = s(&p, "conversation_engine");
             let engine_gone = engine != DEFAULT_AGENT && seen.state(engine).is_none();
@@ -431,10 +455,12 @@ pub fn repair(
         }
     }
     // The agents left behind by a move, now that the pipeline is on the new one.
-    retire_agents(api, &seen, st);
-    save(st);
+    if !body.other() {
+        retire_agents(api, &seen, st);
+        save(st);
+    }
     // The memory jobs' AI task: the chosen AI's, while Home Assistant has none of the user's.
-    if !body.choice.ai.is_empty() && !st.ai_entry.is_empty() {
+    if !body.choice.ai.is_empty() && !st.ai_entry.is_empty() && !body.other() {
         follow_ai_task(api, &seen, st);
         save(st);
     }
@@ -442,7 +468,11 @@ pub fn repair(
     // Another pipeline with the body's pipeline's name (an older setup, a copy): the satellite's
     // select names pipelines, so Home Assistant would take the first of the two. Renamed
     // "<name> (backup)", nothing deleted; a satellite left on it comes back to the body's.
-    let renamed = rename_namesakes(api, &seen, st)?;
+    let renamed = if body.other() {
+        Vec::new()
+    } else {
+        rename_namesakes(api, &seen, st)?
+    };
     if !renamed.is_empty() {
         seen = read(api)?;
     }
@@ -457,10 +487,14 @@ pub fn repair(
             st.satellite = sat;
             save(st);
         }
-        let pipe_name = seen
-            .pipeline(&st.pipeline)
+        // None: the assistant chosen was deleted in Home Assistant. Nothing in its place: the user
+        // chooses another.
+        let pipe_name = other::in_use(&seen, st, body)
             .map(|p| s(p, "name").to_string())
-            .unwrap_or_else(|| body.name.clone());
+            .or_else(|| (!body.other()).then(|| body.name.clone()));
+        if let Some(name) = pipe_name.as_ref().filter(|_| body.other()) {
+            st.assistant_name = name.clone();
+        }
         follow_room(api, &seen, st, body);
         save(st);
         // The selects appear with the satellite's first connection.
@@ -472,10 +506,11 @@ pub fn repair(
                 .map(|e| s(e, "entity_id").to_string())
         });
         seen = read(api)?;
-        if let Some(sel) = pipe_sel {
+        if let (Some(sel), Some(pipe_name)) = (pipe_sel, pipe_name) {
             let first = st.satellite_select.is_empty();
+            let chosen = st.applied_assistant != body.choice.assistant;
             let on_namesake = renamed.contains(&seen.current(&sel));
-            if (first || forced("satellite") || on_namesake || sealing)
+            if (first || chosen || forced("satellite") || on_namesake || sealing)
                 && seen.current(&sel) != pipe_name
             {
                 // The new pipeline is among the options a moment after it was made.
@@ -503,6 +538,11 @@ pub fn repair(
                 st.satellite_before = seen.current(&sel);
                 save(st);
             }
+            if chosen {
+                log::info!(event = "ha_setup"; "the satellite is on the assistant chosen");
+                st.applied_assistant = body.choice.assistant.clone();
+                save(st);
+            }
         }
         if let Some(sel) = seen.entity_of(&w, "-vad_sensitivity") {
             let first = st.vad_select.is_empty();
@@ -520,7 +560,12 @@ pub fn repair(
             }
         }
     }
-    match refresh_speech(api, &seen, st, body) {
+    let spoken = if body.other() {
+        Ok(false)
+    } else {
+        refresh_speech(api, &seen, st, body)
+    };
+    match spoken {
         Ok(true) => save(st),
         Ok(false) => {}
         Err(e) => log::warn!(event = "ha_setup"; "language of the voice: {e}"),
@@ -598,8 +643,8 @@ pub(super) fn submit_plain(
     Ok(r)
 }
 
-/// "Unlink": the satellite's options back as they were, then what the body made removed (the
-/// pipeline, the agent and any left behind by a move, the preferred AI task it set, the MCP and
+/// "Unlink": the satellite's options back as they were, the body's tools off the user's assistants it
+/// gave them to, and what the body made removed (the pipeline, the agent and any left behind by a move, the preferred AI task it set, the MCP and
 /// the Wyoming integrations, the memory state of the character `name`), newest first. Errors are
 /// logged and the rest goes on.
 pub fn unlink(api: &mut dyn Api, st: &State, name: &str) -> Vec<String> {
@@ -623,6 +668,12 @@ pub fn unlink(api: &mut dyn Api, st: &State, name: &str) -> Vec<String> {
         let r =
             api.ws(json!({"type": "assist_pipeline/pipeline/delete", "pipeline_id": st.pipeline}));
         note("pipeline", r.map(|_| ()));
+    }
+    // Before the tools go: an assistant that still named them would fail everywhere.
+    // And before the agents: an AI loads again after losing one, and then takes nothing.
+    let named = other::take_all_back(api, st);
+    for e in &named {
+        note("an assistant that has the body's tools", Err(e.clone()));
     }
     // An agent deleted in Home Assistant before is no error: nothing is left to remove.
     if st.agent_ours
@@ -652,7 +703,7 @@ pub fn unlink(api: &mut dyn Api, st: &State, name: &str) -> Vec<String> {
         }
     }
     for (ours, id, what) in [
-        (st.mcp_ours, &st.mcp_entry, "mcp"),
+        (st.mcp_ours && named.is_empty(), &st.mcp_entry, "mcp"),
         (st.wyoming_ours, &st.wyoming_entry, "wyoming"),
     ] {
         if ours && !id.is_empty() {
