@@ -57,6 +57,23 @@ export global TimersState {
     in property <[string]> day-letters: ["M", "T", "W", "T", "F", "S", "S"];
     // A timer or alarm just removed: the chip with "Undo" for 5 s ("" = none).
     in property <string> undo-text: "";
+    // What is being chosen in "new timer" and "new alarm": here and not in the dialog, which is drawn anew
+    // when the layout changes under it. `fresh` when one opens (companion.slint).
+    in-out property <int> new-minutes: 5;
+    in-out property <int> new-hour: 7;
+    in-out property <int> new-minute: 0;
+    // Bit i (Monday = 0) set: the alarm rings that day.
+    in-out property <int> new-days: 31;
+    // What it wakes with: the bell (""), or the key of a favourite station. Not its place: the
+    // favourites may change under the dialog (the browser panel).
+    in-out property <string> new-sound: "";
+    public function fresh() {
+        root.new-minutes = 5;
+        root.new-hour = 7;
+        root.new-minute = 0;
+        root.new-days = 31;
+        root.new-sound = "";
+    }
     // Timers and alarms by touch.
     callback timer-start(int);
     callback timer-pause(string);

@@ -5,12 +5,66 @@
 // Places and sizes only: no colour, no word, no icon or destination chosen from the data (those are in
 // ../../parts/ringing.slint); tools/check-layout-files.py looks.
 
+import { Fit, Grid, Type } from "../../design/tokens.slint";
+import { Breath, LaterButton, RingingKind, RingingName, RingingRadio, RingingSince, StopAnywhere, StopRinging, TouchToStop } from "../../parts/ringing.slint";
+import { AppState } from "../../state/app.slint";
+import { TimersState } from "../../state/timers.slint";
+
 // What of this file is ready: companion.slint (`small-wanted`) draws a page with it only then, else the
 // desk layout's, scaled. To add one, draw it here and put `true`; nothing else has to change. Never
 // anything that depends on `Layout.small` or on the window's size.
 export global SmallRinging {
-    out property <bool> ringing: false;
+    out property <bool> ringing: true;
 }
 
+// What rings: its name large, how long ago, "Stop" in the middle of the actions; a touch anywhere but on
+// the character stops it too, the first action is the one exception.
 export component SmallRingingPage inherits Rectangle {
+    StopAnywhere {
+        x: Grid.stage-width;
+        width: Grid.screen-width - Grid.stage-width;
+    }
+    RingingKind {
+        x: Grid.col-cx - self.width / 2;
+        y: 80px;
+    }
+    RingingName {
+        x: Grid.col-x;
+        y: 124px;
+        width: Grid.col-width;
+        height: 104px;
+        font-size: Fit.text(self.letters > 60 ? Type.body : self.letters > 14 ? Type.title : Type.hero);
+        vertical-alignment: center;
+        wrap: self.letters > 14 ? word-wrap : no-wrap;
+    }
+    RingingSince {
+        x: Grid.col-x;
+        y: 232px;
+        width: Grid.col-width;
+        font-size: Fit.text(Type.body);
+    }
+    if TimersState.ringing-radio != "": RingingRadio {
+        x: Grid.col-cx - self.width / 2;
+        y: 280px;
+        width: min(self.preferred-width, Grid.col-width);
+        font-size: Fit.text(Type.reading);
+    }
+    TouchToStop {
+        x: Grid.col-x;
+        // Over a sunrise it stays in the sky: the sun comes up under it.
+        y: AppState.dawn-shown ? 328px : 416px;
+        width: Grid.col-width;
+    }
+    Breath {
+        x: Grid.rail-x + 4px;
+        y: Grid.slot-height - 4px;
+    }
+    LaterButton {
+        x: Grid.rail-x;
+        y: 0;
+    }
+    StopRinging {
+        x: Grid.rail-x;
+        y: Grid.slot-height;
+    }
 }

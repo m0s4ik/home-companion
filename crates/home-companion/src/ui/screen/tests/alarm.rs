@@ -803,3 +803,246 @@ fn the_volume_page_is_heard() {
     assert_eq!(page().get_volume_more().cap, 0);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// What the screen of a small panel asked of the core, the sound of a touch aside.
+fn said(s: &layout::Small) -> Vec<UiEvent> {
+    let mut all = asked(&s.rx);
+    all.retain(|e| *e != UiEvent::Tap);
+    all
+}
+
+/// What rings stops wherever it is touched but on the character: a grid over the whole panel and
+/// its edges, over the sunrise too. Its first action, and that alone, asks for later.
+#[test]
+fn what_rings_stops_at_any_touch_on_a_small_panel() {
+    for state in [
+        "ringing",
+        "ringing-from-room",
+        "ringing-alarm",
+        "ringing-alarm-radio",
+        "sunrise-ringing",
+    ] {
+        layout::apart(move || {
+            let s = headless_small(state);
+            assert!(s.is_small(), "{state}");
+            let dawn = state.starts_with("sunrise");
+            assert_eq!(s.ui.screen.app().get_dawn_shown(), dawn, "{state}");
+            said(&s);
+            let mut wrong = Vec::new();
+            let xs = (255..960).step_by(45).chain([959]);
+            for (x, y) in xs.flat_map(|x| (0..480).step_by(32).chain([479]).map(move |y| (x, y))) {
+                let at = (x as f32, y as f32);
+                s.press(at);
+                s.lift(at);
+                let later = (808..936).contains(&x) && y < 160;
+                let want = if later {
+                    UiEvent::Snooze
+                } else {
+                    UiEvent::Stop
+                };
+                let got = said(&s);
+                if got != [want] {
+                    wrong.push((x, y, got));
+                }
+            }
+            assert!(wrong.is_empty(), "{state}: {wrong:?}");
+        });
+    }
+}
+
+/// It can be stopped from its first frame, whatever was there before: a page of the small layout, one
+/// scaled, a dialog, the control center; the board once it has slid away; with a finger already down too.
+#[test]
+fn what_rings_over_a_page_can_be_stopped() {
+    let befores = [
+        "timers",
+        "home",
+        "settings",
+        "dialog",
+        "control center",
+        "board",
+        "finger",
+    ];
+    let mut wrong = Vec::new();
+    for before in befores {
+        wrong.extend(layout::apart(move || {
+            let mut s = headless_small("timers");
+            match before {
+                "dialog" => s.ui.screen.set_dialog("new-alarm"),
+                "control center" => s.ui.screen.control().set_control_open(true),
+                "timers" | "finger" => {}
+                page => s.ui.screen.set_page(page),
+            }
+            s.settle();
+            if before == "finger" {
+                s.press((600.0, 240.0));
+            }
+            let alarm = ("07:00".to_string(), "alarm".to_string());
+            // (Not by a command: a demo takes none.)
+            s.ui.desk.borrow_mut().ringing = vec![alarm];
+            s.ui.show(Phase::Ringing);
+            s.round();
+            if before == "finger" {
+                s.lift((600.0, 240.0));
+                s.round();
+            }
+            if before == "board" {
+                // It slides away first (400 ms), and a finger on it is still its own.
+                s.settle();
+            }
+            let mut wrong = Vec::new();
+            let places = [
+                (872.0, 240.0),
+                (600.0, 300.0),
+                (400.0, 100.0),
+                (872.0, 400.0),
+            ];
+            for (n, (x, y)) in places.into_iter().cycle().take(12).enumerate() {
+                said(&s);
+                s.tap(x, y);
+                let got = said(&s);
+                if got != [UiEvent::Stop] {
+                    let app = s.ui.screen.app();
+                    let now = (
+                        app.get_state().to_string(),
+                        s.ui.screen.get_page(),
+                        s.is_small(),
+                    );
+                    wrong.push(format!("{before}, tap {n} at {x}, {y}: {got:?}, {now:?}"));
+                }
+            }
+            s.settle();
+            if !s.is_small() {
+                wrong.push(format!("{before}: not the small layout"));
+            }
+            wrong
+        }));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The page of the timers on a small panel: every target of its rows and its actions.
+#[test]
+fn the_timers_on_a_small_panel() {
+    let mut s = headless_small("timers");
+    assert!(s.is_small());
+    let dialog = |s: &layout::Small| s.ui.screen.get_dialog().to_string();
+    let undo = |s: &layout::Small| s.ui.screen.timers().get_undo_text().to_string();
+    said(&s);
+    s.tap(872.0, 240.0);
+    assert_eq!(said(&s), [UiEvent::Talk]);
+    for (y, name) in [(80.0, "new-timer"), (400.0, "new-alarm")] {
+        s.tap(872.0, y);
+        assert_eq!(dialog(&s), name);
+        assert!(s.is_small(), "{name}");
+        // "Cancel".
+        s.tap(452.0, 416.0);
+        assert_eq!(dialog(&s), "");
+    }
+    assert_eq!(said(&s), []);
+    // The first timer's pause, then its cross and "Undo".
+    s.tap(684.0, 176.0);
+    assert!(matches!(said(&s)[..], [UiEvent::TimerPause(_)]));
+    assert_eq!(undo(&s), "");
+    s.tap(756.0, 176.0);
+    assert_ne!(undo(&s), "");
+    // The pill is at the right end of the chip, centred on the contents.
+    let mut x = 592.0;
+    while !undo(&s).is_empty() && x < 800.0 {
+        s.tap(x, 432.0);
+        x += 20.0;
+    }
+    assert_eq!(undo(&s), "", "nothing took it back");
+    // The first alarm's switch and its cross.
+    s.tap(680.0, 436.0);
+    assert!(matches!(said(&s)[..], [UiEvent::AlarmToggle(..)]));
+    s.tap(760.0, 436.0);
+    assert_ne!(undo(&s), "");
+    // Back.
+    s.tap(270.0, 40.0);
+    assert_eq!(s.ui.screen.get_page(), "altro");
+}
+
+/// A new timer on a small panel: the usual times, one minute at a time, start.
+#[test]
+fn a_new_timer_on_a_small_panel() {
+    let mut s = headless_small("timers");
+    let (start, minus, plus) = ((740.0, 416.0), (444.0, 116.0), (748.0, 116.0));
+    let open = |s: &mut layout::Small| {
+        s.tap(872.0, 80.0);
+        assert_eq!(s.ui.screen.get_dialog(), "new-timer");
+        said(s);
+    };
+    let started = |s: &mut layout::Small| {
+        s.tap(start.0, start.1);
+        assert_eq!(s.ui.screen.get_dialog(), "");
+        match said(s)[..] {
+            [UiEvent::TimerStart(seconds, None)] => seconds / 60,
+            ref other => panic!("{other:?}"),
+        }
+    };
+    for (i, minutes) in [1, 3, 5, 10, 15, 30].into_iter().enumerate() {
+        open(&mut s);
+        s.tap(
+            408.0 + (i % 3) as f32 * 188.0,
+            204.0 + (i / 3) as f32 * 76.0,
+        );
+        assert_eq!(started(&mut s), minutes);
+    }
+    open(&mut s);
+    s.tap(plus.0, plus.1);
+    s.tap(plus.0, plus.1);
+    s.tap(minus.0, minus.1);
+    // A touch outside is nobody's, and what is chosen stays when the layout changes under it.
+    s.tap(100.0, 240.0);
+    s.tap(945.0, 240.0);
+    s.ui.screen.control().set_control_open(true);
+    s.settle();
+    assert!(!s.is_small());
+    s.ui.screen.control().set_control_open(false);
+    s.settle();
+    assert!(s.is_small());
+    assert_eq!(started(&mut s), 6);
+    // The next one starts from five again.
+    open(&mut s);
+    assert_eq!(started(&mut s), 5);
+}
+
+/// A new alarm on a small panel: hour, minutes, each day, what it wakes with; with no station the
+/// rows stand elsewhere.
+#[test]
+fn a_new_alarm_on_a_small_panel() {
+    for (state, steppers, days) in [
+        ("new-alarm", 140.0, 260.0),
+        ("new-alarm-radio", 116.0, 196.0),
+    ] {
+        layout::apart(move || {
+            let mut s = headless_small(state);
+            if state == "new-alarm" {
+                let none: [(String, String); 0] = [];
+                s.ui.screen.set_alarm_sounds(&none);
+                s.settle();
+            }
+            assert!(s.is_small(), "{state}");
+            said(&s);
+            for x in [540.0, 540.0, 380.0, 812.0, 812.0, 652.0] {
+                s.tap(x, steppers);
+            }
+            for day in 0..7 {
+                s.tap(356.0 + day as f32 * 80.0, days);
+            }
+            if state == "new-alarm-radio" {
+                s.tap(500.0, 308.0);
+            }
+            s.tap(740.0, 416.0);
+            assert_eq!(s.ui.screen.get_dialog(), "");
+            match &said(&s)[..] {
+                [UiEvent::AlarmSave(8, 5, 0b110_0000, sound)] => {
+                    let station = matches!(sound, AlarmSound::Station(_));
+                    assert_eq!(station, state == "new-alarm-radio");
+                }
+                other => panic!("{state}: {other:?}"),
+            }
+        });
+    }
+}

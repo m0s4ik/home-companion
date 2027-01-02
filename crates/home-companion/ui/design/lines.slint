@@ -18,6 +18,10 @@ export component TimerLine inherits Rectangle {
     in property <float> remaining;
     in property <bool> paused: false;
     in property <bool> first: false;
+    // In a narrow column (the small layout): the buttons closer to each other, the time left on the line
+    // of the name, and when it ends under both.
+    property <bool> narrow: root.width < 640px;
+    property <length> text-x: root.narrow ? 76px : 84px;
     callback pause-resume();
     callback cancel();
     height: 96px;
@@ -32,27 +36,28 @@ export component TimerLine inherits Rectangle {
         paused: root.paused;
     }
     Text {
-        x: 84px;
+        x: root.text-x;
         y: 12px;
-        width: parent.width - 84px - 360px;
+        width: root.narrow ? left-text.x - self.x - 12px : parent.width - 84px - 360px;
         text: root.name;
         font-size: Fit.text(28px);
         color: Theme.text;
         overflow: elide;
     }
     Text {
-        x: 84px;
-        y: 52px;
-        width: parent.width - 84px - 360px;
+        x: root.text-x;
+        y: root.narrow ? 54px : 52px;
+        width: root.narrow ? parent.width - self.x - 156px : parent.width - 84px - 360px;
         text: root.detail;
         font-size: Fit.text(24px);
         color: Theme.text-2;
         overflow: elide;
     }
-    Text {
-        x: parent.width - 184px - self.width;
+    left-text := Text {
+        x: parent.width - (root.narrow ? 156px : 184px) - self.width;
+        y: root.narrow ? 6px : 0px;
         width: self.preferred-width;
-        height: parent.height;
+        height: root.narrow ? 48px : parent.height;
         text: root.left;
         font-family: "Inter Tnum";
         font-size: Fit.text(40px);
@@ -60,7 +65,7 @@ export component TimerLine inherits Rectangle {
         vertical-alignment: center;
     }
     RingButton {
-        x: parent.width - 168px;
+        x: parent.width - (root.narrow ? 148px : 168px);
         y: 16px;
         icon: root.paused ? Icons.play-28 : Icons.pause-28;
         clicked => {
@@ -69,7 +74,7 @@ export component TimerLine inherits Rectangle {
         }
     }
     GlyphButton {
-        x: parent.width - 80px;
+        x: parent.width - (root.narrow ? 76px : 80px);
         y: 16px;
         icon: Icons.close-36;
         clicked => {
@@ -89,6 +94,12 @@ export component AlarmLine inherits Rectangle {
     in property <bool> snoozed: false;
     // The time it does not ring, in words: a touch and it does.
     in property <string> skipped;
+    // In a narrow column (the small layout): the buttons closer to each other, the days on two lines,
+    // the time it skips smaller.
+    property <bool> narrow: root.width < 640px;
+    property <length> text-x: (root.narrow ? 60px + 12px : 72px + 24px) + time-text.preferred-width;
+    // The texts end here, from the right.
+    property <length> buttons: root.narrow ? (root.snoozed ? 80px : 164px) : root.snoozed ? 88px : 200px;
     callback toggled(bool);
     callback delete();
     callback unskip();
@@ -98,7 +109,7 @@ export component AlarmLine inherits Rectangle {
         width: parent.width - 72px;
     }
     Icon {
-        x: 26px;
+        x: root.narrow ? 18px : 26px;
         y: 30px;
         width: 28px;
         height: 28px;
@@ -106,7 +117,7 @@ export component AlarmLine inherits Rectangle {
         color: root.on ? Theme.accent : Theme.text-3;
     }
     time-text := Text {
-        x: 72px;
+        x: root.narrow ? 60px : 72px;
         height: parent.height;
         text: root.time;
         font-family: "Inter Tnum";
@@ -115,34 +126,36 @@ export component AlarmLine inherits Rectangle {
         vertical-alignment: center;
     }
     Text {
-        x: 72px + time-text.preferred-width + 24px;
-        width: parent.width - self.x - (root.snoozed ? 88px : 200px);
-        y: root.skipped == "" ? 0px : 10px;
-        height: root.skipped == "" ? parent.height : 34px;
+        x: root.text-x;
+        width: parent.width - self.x - root.buttons;
+        y: root.narrow ? (root.skipped == "" ? 12px : 2px) : root.skipped == "" ? 0px : 10px;
+        height: root.skipped != "" ? 34px : root.narrow ? 64px : parent.height;
         text: root.days;
         font-size: Fit.text(24px);
         color: Theme.text-2;
         vertical-alignment: center;
+        wrap: root.narrow && root.skipped == "" ? word-wrap : no-wrap;
         overflow: elide;
     }
     if root.skipped != "": Rectangle {
-        x: 72px + time-text.preferred-width + 24px;
-        y: 44px;
-        width: min(skipped-text.preferred-width + 34px, parent.width - self.x - 200px);
-        height: 34px;
+        x: root.text-x;
+        y: root.narrow ? 34px : 44px;
+        width: min(skipped-text.preferred-width + 34px, parent.width - self.x - root.buttons);
+        height: root.narrow ? 50px : 34px;
         skipped-text := Text {
             x: 0;
             width: parent.width - 34px;
             height: parent.height;
             text: root.skipped;
-            font-size: Fit.text(24px);
+            font-size: Fit.text(root.narrow ? 20px : 24px);
+            wrap: root.narrow ? word-wrap : no-wrap;
             color: Theme.accent;
             vertical-alignment: center;
             overflow: elide;
         }
         Icon {
             x: parent.width - 24px;
-            y: 5px;
+            y: (parent.height - self.height) / 2;
             width: 24px;
             height: 24px;
             source: Icons.close-36;
@@ -152,7 +165,7 @@ export component AlarmLine inherits Rectangle {
         TouchArea {
             x: -parent.x;
             y: -parent.y;
-            width: root.width - 200px;
+            width: root.width - (root.narrow ? 168px : 200px);
             height: root.height;
             clicked => {
                 Feedback.tap();
@@ -161,7 +174,7 @@ export component AlarmLine inherits Rectangle {
         }
     }
     if !root.snoozed: Toggle {
-        x: parent.width - 192px;
+        x: parent.width - (root.narrow ? 168px : 192px);
         y: 12px;
         on: root.on;
         toggled(v) => {
@@ -169,7 +182,7 @@ export component AlarmLine inherits Rectangle {
         }
     }
     GlyphButton {
-        x: parent.width - 80px;
+        x: parent.width - (root.narrow ? 72px : 80px);
         y: 12px;
         icon: Icons.close-36;
         clicked => {

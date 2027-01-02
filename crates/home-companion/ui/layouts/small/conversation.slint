@@ -5,12 +5,75 @@
 // Places and sizes only: no colour, no word, no icon or destination chosen from the data (those are in
 // ../../parts/conversation.slint); tools/check-layout-files.py looks.
 
+import { Fit, Grid, Type } from "../../design/tokens.slint";
+import { Answer, ErrorHint, FalseWake, Heard, HeardSmall, Phrase, StopTalking, Talk, TalkButton, Wave } from "../../parts/conversation.slint";
+import { AppState } from "../../state/app.slint";
+
 // What of this file is ready: companion.slint (`small-wanted`) draws a page with it only then, else the
 // desk layout's, scaled. To add one, draw it here and put `true`; nothing else has to change. Never
 // anything that depends on `Layout.small` or on the window's size.
 export global SmallConversation {
-    out property <bool> conversation: false;
+    out property <bool> conversation: true;
 }
 
+// The wave, the words under it, the actions in their column. The answer is one size smaller than on the
+// desk: seven lines of it.
 export component SmallConversationPage inherits Rectangle {
+    Wave {
+        // 72 bars, one every 6 px.
+        x: Grid.col-cx - 216px;
+        y: Talk.answering ? 56px : 68px;
+        width: 432px;
+        height: Talk.answering ? 96px : 120px;
+        swing: self.height - 6px;
+        bar: 3px;
+    }
+    // (Its last line where a single one is.)
+    if !Talk.answering: Phrase {
+        x: Grid.col-x;
+        y: 184px;
+        width: Grid.col-width;
+        height: 100px;
+        font-size: Fit.text(Type.title);
+        vertical-alignment: bottom;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+    if Talk.repeating: Heard {
+        x: Grid.col-x + 24px;
+        y: 292px;
+        width: Grid.col-width - 48px;
+        height: 60px;
+        font-size: Fit.text(Type.reading);
+        wrap: word-wrap;
+    }
+    if Talk.failed: ErrorHint {
+        x: Grid.col-x + 24px;
+        y: 292px;
+        width: Grid.col-width - 48px;
+    }
+    if Talk.answering && AppState.heard != "": HeardSmall {
+        x: Grid.col-x;
+        y: 172px;
+        width: Grid.col-width;
+    }
+    if Talk.answering: Answer {
+        x: Grid.col-x;
+        y: 208px;
+        width: Grid.col-width;
+        height: 256px;
+        font-size: Fit.text(Type.body);
+    }
+    if !Talk.failed: StopTalking {
+        x: Grid.rail-x;
+        y: Grid.slot-height;
+    }
+    if Talk.failed: TalkButton {
+        x: Grid.rail-x;
+        y: Grid.slot-height;
+    }
+    if Talk.waking: FalseWake {
+        x: Grid.rail-x;
+        y: 2 * Grid.slot-height;
+    }
 }

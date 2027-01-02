@@ -3,6 +3,7 @@
 
 mod alarm;
 mod board;
+mod conversation;
 mod ha_setup;
 mod home;
 mod house_camera;

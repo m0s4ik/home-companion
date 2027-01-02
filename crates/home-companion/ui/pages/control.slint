@@ -20,6 +20,9 @@ export component ControlCenter inherits Rectangle {
     // How far it is out of the screen: a part of its height, which changes with the layout.
     property <float> up: ControlState.control-open ? 0 : 1;
     y: -Grid.screen-height * root.up;
+    // Away, no touch is for it: a level cut by its lower edge took those on the first line of the screen.
+    // What rings has the whole screen at once.
+    visible: root.up < 1 && !AppState.ringing;
     width: Grid.col-width + 24px + self.pad;
     height: Grid.screen-height;
     background: Theme.bg;

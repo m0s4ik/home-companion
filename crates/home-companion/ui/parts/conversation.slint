@@ -4,3 +4,100 @@
 // The pieces of the conversation that both layouts draw: tied to the state already (words,
 // icons, colours, what a touch does), without a place, which pages/conversation.slint and
 // layouts/small/conversation.slint give them.
+
+import { BareButton, PrimaryButton } from "../design/buttons.slint";
+import { Icons } from "../design/icons.slint";
+import { Fit, Theme } from "../design/tokens.slint";
+import { AppState } from "../state/app.slint";
+
+// What of it is there now.
+export global Talk {
+    out property <bool> failed: AppState.state == "error";
+    // An answer is on screen, said or about to be.
+    out property <bool> answering: AppState.state == "speaking" || AppState.answer-early;
+    // What he heard, under the phrase while he thinks.
+    out property <bool> repeating: AppState.state == "thinking" && AppState.heard != "" && !AppState.answer-early;
+    // It may have woken by itself: until he answers.
+    out property <bool> waking: AppState.state == "listening" || AppState.state == "thinking";
+}
+
+// The wave in the character's colour of the state, as wide as it is made; `swing`: how much the loudest
+// bar is taller than the quietest.
+export component Wave inherits Rectangle {
+    in property <length> swing: 168px;
+    in property <length> bar: 4px;
+    for v[i] in AppState.wave: Rectangle {
+        x: i * (root.width / AppState.wave.length) + (root.width / AppState.wave.length - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        width: Fit.snap(root.bar);
+        height: 6px + v * root.swing;
+        border-radius: root.bar / 2;
+        background: AppState.state-color.with-alpha(0.35 + 0.65 * min(1, v * 1.6));
+    }
+}
+
+// "I am listening…": what he does, in his words.
+export component Phrase inherits Text {
+    text: AppState.state == "listening" ? AppState.phrase-listening
+        : AppState.state == "thinking" ? AppState.phrase-thinking : AppState.phrase-error;
+    color: Theme.text;
+    horizontal-alignment: center;
+}
+
+export component Heard inherits Text {
+    text: "«" + AppState.heard + "»";
+    color: Theme.text-2;
+    horizontal-alignment: center;
+    overflow: elide;
+}
+
+// The same over the answer.
+export component HeardSmall inherits Heard {
+    font-size: Fit.text(20px);
+    color: Theme.text-3;
+}
+
+export component ErrorHint inherits Text {
+    text: AppState.t.error-hint;
+    font-size: Fit.text(24px);
+    color: Theme.text-2;
+    horizontal-alignment: center;
+    wrap: word-wrap;
+}
+
+export component Answer inherits Text {
+    text: AppState.answer;
+    color: Theme.text;
+    horizontal-alignment: center;
+    wrap: word-wrap;
+    overflow: elide;
+}
+
+// "Stop", in the colour of the state.
+export component StopTalking inherits PrimaryButton {
+    stop: true;
+    label: AppState.t.stop;
+    tint: AppState.state-color;
+    fill: Theme.bg.mix(AppState.state-color, 0.82);
+    clicked => {
+        AppState.stop-clicked();
+    }
+}
+
+// It woke by itself: stop, and keep what it heard as a mistake.
+export component FalseWake inherits BareButton {
+    icon: Icons.ear-hearing-off-48;
+    label: AppState.t.false-wake;
+    clicked => {
+        AppState.false-wake-clicked();
+    }
+}
+
+// "Talk", the gold one.
+export component TalkButton inherits PrimaryButton {
+    icon: Icons.microphone-44;
+    label: AppState.t.talk;
+    clicked => {
+        AppState.talk-clicked();
+    }
+}

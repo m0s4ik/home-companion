@@ -5,20 +5,101 @@
 // Places and sizes only: no colour, no word, no icon or destination chosen from the data (those are in
 // ../../parts/timers.slint); tools/check-layout-files.py looks.
 
+import { Grid } from "../../design/tokens.slint";
+import { ScrollFade } from "../../design/page.slint";
+import { TalkButton } from "../../parts/conversation.slint";
+import { Colon, DayChips, HourStepper, MinuteStepper, MinutesChips, MinutesStepper, NewAlarmButton, NewAlarmSheet, NewTimerButton, NewTimerSheet, SoundChips, TimersHeader, TimersList, WakesWith } from "../../parts/timers.slint";
+import { TimersState } from "../../state/timers.slint";
+
 // What of this file is ready: companion.slint (`small-wanted`) draws a page with it only then, else the
 // desk layout's, scaled. To add one, draw it here and put `true`; nothing else has to change. Never
 // anything that depends on `Layout.small` or on the window's size.
 export global SmallTimers {
-    out property <bool> timers: false;
-    out property <bool> new-timer: false;
-    out property <bool> new-alarm: false;
+    out property <bool> timers: true;
+    out property <bool> new-timer: true;
+    out property <bool> new-alarm: true;
 }
 
+// What runs and what is set, scrolled; a new one from the actions.
 export component SmallTimersPage inherits Rectangle {
+    TimersHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+    }
+    list := TimersList {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        width: Grid.col-width;
+        height: Grid.page-height;
+    }
+    ScrollFade {
+        x: Grid.col-x;
+        y: list.y + list.height - self.height;
+        width: Grid.col-width;
+        more: list.content-y + list.content-height > list.height + 1px;
+    }
+    NewTimerButton {
+        x: Grid.rail-x;
+        y: 0;
+    }
+    TalkButton {
+        x: Grid.rail-x;
+        y: Grid.slot-height;
+    }
+    NewAlarmButton {
+        x: Grid.rail-x;
+        y: 2 * Grid.slot-height;
+    }
 }
 
-export component SmallNewTimerDialog inherits Rectangle {
+// The two sheets (places in the sheet, 664 x 464 from 264, 8).
+export component SmallNewTimerDialog inherits NewTimerSheet {
+    MinutesStepper {
+        x: (664px - self.width) / 2;
+        y: 76px;
+    }
+    MinutesChips {
+        x: 56px;
+        y: 164px;
+        width: 552px;
+        height: 140px;
+        dx: 188px;
+        dy: 76px;
+    }
 }
 
-export component SmallNewAlarmDialog inherits Rectangle {
+export component SmallNewAlarmDialog inherits NewAlarmSheet {
+    // Without stations there is a row less: the others take its room.
+    property <bool> sounds: TimersState.alarm-sounds.length > 0;
+    HourStepper {
+        x: 84px;
+        y: root.sounds ? 76px : 100px;
+    }
+    Colon {
+        x: (664px - self.width) / 2;
+        y: root.sounds ? 76px : 100px;
+    }
+    MinuteStepper {
+        x: 356px;
+        y: root.sounds ? 76px : 100px;
+    }
+    DayChips {
+        x: 56px;
+        y: root.sounds ? 156px : 220px;
+        width: 552px;
+        height: 64px;
+        dx: 80px;
+        chip-width: 72px;
+    }
+    if root.sounds: WakesWith {
+        x: 56px;
+        y: 232px;
+        width: 552px;
+    }
+    if root.sounds: SoundChips {
+        x: 2px;
+        y: 268px;
+        width: 660px;
+        pad: 54px;
+    }
 }
