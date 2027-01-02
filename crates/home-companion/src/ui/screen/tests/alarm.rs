@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::ha::hub::{HubCmd, HubMsg};
+use crate::ui::sw;
 
 /// What the screen asked of the core.
 fn asked(rx: &std::sync::mpsc::Receiver<CoreEvent>) -> Vec<UiEvent> {
@@ -854,6 +855,7 @@ fn what_rings_stops_at_any_touch_on_a_small_panel() {
 /// scaled, a dialog, the control center; the board once it has slid away; with a finger already down too.
 #[test]
 fn what_rings_over_a_page_can_be_stopped() {
+    use slint::ComponentHandle as _;
     let befores = [
         "timers",
         "home",
@@ -862,6 +864,10 @@ fn what_rings_over_a_page_can_be_stopped() {
         "control center",
         "board",
         "finger",
+        "question",
+        "question with its PIN",
+        "intercom",
+        "done",
     ];
     let mut wrong = Vec::new();
     for before in befores {
@@ -871,6 +877,18 @@ fn what_rings_over_a_page_can_be_stopped() {
                 "dialog" => s.ui.screen.set_dialog("new-alarm"),
                 "control center" => s.ui.screen.control().set_control_open(true),
                 "timers" | "finger" => {}
+                "question" => s.ui.screen.global::<sw::AskState>().set_ask_shown(true),
+                "question with its PIN" => {
+                    let ask = s.ui.screen.global::<sw::AskState>();
+                    ask.set_ask_needs_pin(true);
+                    ask.set_ask_shown(true);
+                }
+                "intercom" => (s.ui.screen.global::<sw::IntercomState>()).set_intercom_shown(true),
+                "done" => {
+                    let ask = s.ui.screen.global::<sw::AskState>();
+                    ask.set_done_popup(true);
+                    ask.set_done_shown(true);
+                }
                 page => s.ui.screen.set_page(page),
             }
             s.settle();

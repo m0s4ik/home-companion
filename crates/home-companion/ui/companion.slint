@@ -226,6 +226,10 @@ export component CompanionWindow inherits Window {
         }
     }
 
+    // The questions, the intercom and "Done" wait while something rings here: they take every touch, and a
+    // touch anywhere must stop it. They are back after it, if their time is not over.
+    property <bool> pop-ups: !AppState.ringing;
+
     // ---- A small panel: which of the two layouts is drawn, the small one (layouts/small/) when all that is
     // on screen has it, else the desk's, scaled. Each file of layouts/small/ says what it has ready (its
     // `Small…` global): a page is added there, and here only if it has no name yet.
@@ -247,10 +251,11 @@ export component CompanionWindow inherits Window {
     // What is drawn over every page, and has the desk layout only.
     // (First what is animated, and read before the rest in `small-wanted`: a value nobody reads is not
     // animated.)
-    property <bool> desk-over: root.mirror-in + root.board-in + root.control-in > 0
+    property <bool> desk-over: root.mirror-in + root.board-in + root.control-in * (root.pop-ups ? 1 : 0) > 0
         || CasaBridge.visible || MirrorState.mirroring || BoardState.board-on || BoardState.board-finger || ControlState.control-open
-        || AskState.ask-shown || AskState.ask-done || AskState.ask-pin-open || (AskState.done-shown && AskState.done-popup)
-        || IntercomState.intercom-shown || UpdateState.restart-shown || PanelState.remote-sign != "";
+        || (root.pop-ups && (AskState.ask-shown || AskState.ask-done || AskState.ask-pin-open
+            || (AskState.done-shown && AskState.done-popup) || IntercomState.intercom-shown))
+        || UpdateState.restart-shown || PanelState.remote-sign != "";
     out property <bool> small-wanted: Layout.small-panel && !root.desk-over && root.small-page && root.small-dialog;
     changed small-wanted => {
         Layout.switch(root.small-wanted);
@@ -559,16 +564,16 @@ export component CompanionWindow inherits Window {
     if AppState.dialog == "player-ask" && PanelState.panel-ask-pin: PlayerPinDialog { dialog-cx: root.dialog-cx; }
     if AppState.dialog == "pin": WhyPinDialog { dialog-cx: root.dialog-cx; }
 
-    if AskState.done-shown && AskState.done-popup && !AskState.done-from-ask && !AppState.starting: DoneDialog { dialog-cx: root.dialog-cx; }
+    if root.pop-ups && AskState.done-shown && AskState.done-popup && !AskState.done-from-ask && !AppState.starting: DoneDialog { dialog-cx: root.dialog-cx; }
 
     if !HaState.ha-busy && HaState.ha-line != "" && AppState.desk && (AppState.desk-page == "ha" || AppState.desk-page == "ha-pick"): HaFailedDialog { }
 
     if HaState.ha-popup && AppState.desk && (AppState.desk-page == "ha" || AppState.desk-page == "ha-pick"): HaDoneDialog { }
 
-    if IntercomState.intercom-shown && !AppState.starting: IntercomDialog { dialog-cx: root.dialog-cx; }
+    if root.pop-ups && IntercomState.intercom-shown && !AppState.starting: IntercomDialog { dialog-cx: root.dialog-cx; }
 
-    if AskState.ask-pin-open && !AppState.starting: AskPinDialog { dialog-cx: root.dialog-cx; }
-    if (AskState.ask-shown || AskState.ask-done) && !AskState.ask-pin-open && !AppState.starting: AskDialog { dialog-cx: root.dialog-cx; }
+    if root.pop-ups && AskState.ask-pin-open && !AppState.starting: AskPinDialog { dialog-cx: root.dialog-cx; }
+    if root.pop-ups && (AskState.ask-shown || AskState.ask-done) && !AskState.ask-pin-open && !AppState.starting: AskDialog { dialog-cx: root.dialog-cx; }
 
     // ---- The control center: a pull down from the top edge of the desk (never over the stage),
     // what is on at a glance and the levels; a tap on the stage, a swipe up or the chevron closes

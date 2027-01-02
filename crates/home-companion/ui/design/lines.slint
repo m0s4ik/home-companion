@@ -35,12 +35,18 @@ export component TimerLine inherits Rectangle {
         remaining: root.remaining;
         paused: root.paused;
     }
+    // In a narrow column a name that would be cut is smaller instead.
+    name-measure := Text {
+        visible: false;
+        text: root.name;
+        font-size: Fit.text(28px);
+    }
     Text {
         x: root.text-x;
         y: 12px;
         width: root.narrow ? left-text.x - self.x - 12px : parent.width - 84px - 360px;
         text: root.name;
-        font-size: Fit.text(28px);
+        font-size: Fit.text(root.narrow && name-measure.preferred-width > self.width ? 24px : 28px);
         color: Theme.text;
         overflow: elide;
     }

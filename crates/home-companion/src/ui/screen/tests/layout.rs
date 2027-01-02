@@ -27,8 +27,6 @@ pub(in crate::ui::screen) struct Small {
     window: Rc<MinimalSoftwareWindow>,
     out: Output,
     dir: PathBuf,
-    /// What it sends to the core.
-    pub rx: std::sync::mpsc::Receiver<CoreEvent>,
 }
 
 impl Drop for Small {
@@ -64,7 +62,6 @@ impl Small {
             window,
             out,
             dir,
-            rx,
         };
         small.settle();
         small

@@ -33,7 +33,7 @@ export component SmallRingingPage inherits Rectangle {
         y: 124px;
         width: Grid.col-width;
         height: 104px;
-        font-size: Fit.text(self.letters > 60 ? Type.body : self.letters > 14 ? Type.title : Type.hero);
+        font-size: Fit.text(self.letters > 40 ? Type.body : self.letters > 14 ? Type.title : Type.hero);
         vertical-alignment: center;
         wrap: self.letters > 14 ? word-wrap : no-wrap;
     }
