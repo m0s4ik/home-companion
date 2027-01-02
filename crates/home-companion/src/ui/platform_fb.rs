@@ -280,11 +280,21 @@ struct FbPlatform {
     start: Instant,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The time of the animations and of the timers, when a test moves it by hand.
+    pub static TEST_CLOCK: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+}
+
 impl Platform for FbPlatform {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
         Ok(self.window.clone())
     }
     fn duration_since_start(&self) -> Duration {
+        #[cfg(test)]
+        if let Some(now) = TEST_CLOCK.get() {
+            return now;
+        }
         self.start.elapsed()
     }
 }
@@ -386,6 +396,17 @@ impl Output {
     }
 }
 
+thread_local! {
+    /// See [`draw_whole`].
+    static WHOLE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The next frame is drawn whole, with nothing kept from the ones before (the layout changed its scale:
+/// Slint's renderer knows what it drew last in logical pixels).
+pub fn draw_whole() {
+    WHOLE.set(true);
+}
+
 /// One frame, if something changed: the window into the back buffer, then its dirty rows to the
 /// framebuffer. Returns what was drawn. The renderer is turned only meanwhile: Slint's `take_snapshot`
 /// (the screenshot) draws with the same one into a buffer of the window's size, not turned, and with
@@ -395,7 +416,11 @@ pub fn draw(window: &MinimalSoftwareWindow, out: &mut Output) -> Option<Physical
     let mut drawn = None;
     window.draw_if_needed(|renderer| {
         // A snapshot that failed half way leaves the other type (`save_png`).
-        renderer.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
+        renderer.set_repaint_buffer_type(if WHOLE.take() {
+            RepaintBufferType::NewBuffer
+        } else {
+            RepaintBufferType::ReusedBuffer
+        });
         renderer.set_rendering_rotation(rotation);
         let stride = out.width as usize;
         let region = renderer.render(&mut out.back, stride);

@@ -8,6 +8,7 @@ mod home;
 mod house_camera;
 mod intercom;
 mod lamp;
+mod layout;
 mod panel;
 mod player;
 mod radio;
@@ -99,8 +100,42 @@ pub(super) fn headless_demo(state: &str) -> (Rc<Ui<crate::ui::sw::CompanionWindo
     (ui, dir)
 }
 
+/// The picture `--state` makes on a small panel (960x480 as the first Echo Show 5), and what it is drawn
+/// on. Its touches: [`layout::Small::tap`].
+pub(super) fn headless_small(state: &str) -> layout::Small {
+    layout::Small::demo(state, "auto")
+}
+
 /// The same with any character, its animations on or off, or a picture.
 fn headless_ui_of(
+    name: &str,
+    character: Character,
+    animations: bool,
+    radio: bool,
+    demo: Option<Demo>,
+    before: impl FnOnce(&Path),
+) -> (
+    Rc<Ui<crate::ui::sw::CompanionWindow>>,
+    PathBuf,
+    std::sync::mpsc::Receiver<CoreEvent>,
+) {
+    let prepared =
+        crate::ui::renderer::prepare_fb(crate::ui::renderer::Kind::Headless, Path::new(""), 0)
+            .unwrap();
+    headless_ui_on(
+        prepared.screen,
+        name,
+        character,
+        animations,
+        radio,
+        demo,
+        before,
+    )
+}
+
+/// The same in a window made already.
+fn headless_ui_on(
+    screen: crate::ui::sw::CompanionWindow,
     name: &str,
     character: Character,
     animations: bool,
@@ -123,9 +158,6 @@ fn headless_ui_of(
             check: false,
             ..Default::default()
         });
-    let prepared =
-        crate::ui::renderer::prepare_fb(crate::ui::renderer::Kind::Headless, Path::new(""), 0)
-            .unwrap();
     let character = Rc::new(character);
     let (tx, rx) = std::sync::mpsc::channel();
     let opts = UiOptions {
@@ -155,11 +187,7 @@ fn headless_ui_of(
         music_assistant: false,
         brain: dir.join("brain.sock"),
     };
-    (
-        Ui::new(prepared.screen, character, opts, tx).unwrap(),
-        dir,
-        rx,
-    )
+    (Ui::new(screen, character, opts, tx).unwrap(), dir, rx)
 }
 
 fn tap_on(w: &crate::ui::sw::CompanionWindow, x: f32, y: f32) {

@@ -17,12 +17,14 @@ export component ControlCenter inherits Rectangle {
     // Clear of the figure of a wide scene, 8 px from the column (the sand under it may pass).
     property <length> pad: Grid.wide-stage ? 8px : 24px;
     x: Grid.col-x - self.pad;
-    y: ControlState.control-open ? 0 : -Grid.screen-height;
+    // How far it is out of the screen: a part of its height, which changes with the layout.
+    property <float> up: ControlState.control-open ? 0 : 1;
+    y: -Grid.screen-height * root.up;
     width: Grid.col-width + 24px + self.pad;
     height: Grid.screen-height;
     background: Theme.bg;
     clip: true;
-    animate y {
+    animate up {
         duration: 260ms;
         easing: cubic-bezier(0.05, 0.7, 0.1, 1.0);
     }

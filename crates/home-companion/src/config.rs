@@ -224,6 +224,9 @@ pub struct UiCfg {
     /// The companion screen is landscape: "auto" turns it by 90 degrees on a portrait panel;
     /// else 0, 90, 180 or 270 (clockwise).
     pub rotation: String,
+    /// "auto" (the small layout on a low and wide panel such as 960x480, else the desk one), "desk"
+    /// (always the desk one, scaled to the panel) or "small". Software renderer and headless only.
+    pub layout: String,
     /// Touch screen: "auto" (the first /dev/input/event* with multi-touch axes), "" (none) or
     /// a device path. Not used in the simulator (the mouse is the touch there).
     pub touch: String,
@@ -418,6 +421,7 @@ impl Default for UiCfg {
             renderer: "auto".into(),
             framebuffer: "/dev/fb0".into(),
             rotation: "auto".into(),
+            layout: "auto".into(),
             touch: "auto".into(),
             fps: 15,
             screenshot_dir: String::new(),
@@ -758,6 +762,7 @@ impl Config {
             &self.ui.rotation,
             &["auto", "0", "90", "180", "270"],
         )?;
+        one_of("ui.layout", &self.ui.layout, &["auto", "desk", "small"])?;
         one_of(
             "log.level",
             &self.log.level,

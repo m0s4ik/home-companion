@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The small layout (960x480) of the radio, its stations and the news.
+// Places and sizes only: no colour, no word, no icon or destination chosen from the data (those are in
+// ../../parts/radio.slint); tools/check-layout-files.py looks.
+
+// What of this file is ready: companion.slint (`small-wanted`) draws a page with it only then, else the
+// desk layout's, scaled. To add one, draw it here and put `true`; nothing else has to change. Never
+// anything that depends on `Layout.small` or on the window's size.
+export global SmallRadio {
+    out property <bool> radio: false;
+    out property <bool> stations: false;
+    out property <bool> news: false;
+}
+
+export component SmallRadioPage inherits Rectangle {
+}
+
+export component SmallStationsPage inherits Rectangle {
+}
+
+export component SmallNewsPage inherits Rectangle {
+}

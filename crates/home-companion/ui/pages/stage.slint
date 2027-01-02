@@ -11,7 +11,7 @@ import { ControlState } from "../state/control.slint";
 import { MusicState } from "../state/music.slint";
 import { StageState } from "../state/stage.slint";
 
-// The character, 740 px tall, centred in x 0..512, with its lamp and its props. Nothing else is drawn here.
+// The character, 740 px tall (444 on the small layout: StageState.k), centred on the stage, with its lamp and its props. Nothing else is drawn here.
 export component Stage inherits Rectangle {
     Image {
         // A scene wider than the stage has more room, or is drawn smaller (Rust: ui/stage.rs).
@@ -49,14 +49,14 @@ export component Stage inherits Rectangle {
         // a page): the prop is the state's sign, not a decoration of the home.
         property <bool> shown: ControlState.dnd && StageState.dnd-prop.width > 0 && !AppState.starting
             && !ControlState.control-open;
-        width: Fit.snap(130px);
+        width: Fit.snap(130px * StageState.k);
         height: StageState.dnd-prop.width > 0 ? Fit.snap(self.width * StageState.dnd-prop.height / StageState.dnd-prop.width) : 0px;
         // Inside the stage (it ends at Grid.stage-width), next to the right shoe; in a wide scene,
         // whose feet are further right, on this side of them (the gramophone ends at 138).
-        x: Grid.wide-stage ? 160px * StageState.scene-k
-            : min(StageState.character-cx + 140px - self.width / 2, Grid.stage-width - self.width - 8px);
+        x: Grid.wide-stage ? 160px * StageState.k * StageState.scene-k
+            : min(StageState.character-cx + 140px * StageState.k - self.width / 2, Grid.stage-width - self.width - 8px * StageState.k);
         // The night's figure stands a little higher (its feet at ~715 px, the day's at ~735).
-        y: StageState.character-top + StageState.character-height - (AppState.night-home ? 38px : 18px) - self.height + StageState.scene-drop;
+        y: StageState.character-top + StageState.character-height - (AppState.night-home ? 38px : 18px) * StageState.k - self.height + StageState.scene-drop;
         source: Fit.shown(StageState.dnd-prop, self.width, self.height, 0px, true);
         image-fit: fill;
         visible: self.opacity > 0.01;
@@ -69,10 +69,10 @@ export component Stage inherits Rectangle {
         property <bool> shown: MusicState.music-playing && !AppState.night-home && StageState.music-prop.width > 0
             && !AppState.starting && !ControlState.control-open;
         // About knee high next to the character, on the floor by its left shoe.
-        height: Fit.snap(170px);
+        height: Fit.snap(170px * StageState.k);
         width: StageState.music-prop.height > 0 ? Fit.snap(self.height * StageState.music-prop.width / StageState.music-prop.height) : 0px;
-        x: max(8px, StageState.character-cx - 74px - self.width);
-        y: StageState.character-top + StageState.character-height - 18px - self.height + StageState.scene-drop;
+        x: max(8px * StageState.k, StageState.character-cx - 74px * StageState.k - self.width);
+        y: StageState.character-top + StageState.character-height - 18px * StageState.k - self.height + StageState.scene-drop;
         source: Fit.shown(StageState.music-prop, self.width, self.height, 0px, true);
         image-fit: fill;
         visible: self.opacity > 0.01;
@@ -95,10 +95,10 @@ export component Stage inherits Rectangle {
         // Each note on its own 3.6 s rise, a third apart; they drift right and fade.
         property <float> t: !self.on ? 0 : AppState.still ? 0.3 + n * 0.25 : mod(note-clock.step * 125 + n * 1200, 3600) / 3600;
         // From the horn's mouth (its top left), up and a little out.
-        x: music-prop-img.x + 6px - self.t * 18px + (n == 1 ? 16px : 0px);
-        y: music-prop-img.y - 6px - self.t * 110px;
-        width: 26px;
-        height: 26px;
+        x: music-prop-img.x + (6px - self.t * 18px + (n == 1 ? 16px : 0px)) * StageState.k;
+        y: music-prop-img.y - (6px + self.t * 110px) * StageState.k;
+        width: 26px * StageState.k;
+        height: 26px * StageState.k;
         source: Icons.music-note-32;
         colorize: Theme.accent;
         visible: self.on;

@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The small layout (960x480) of the home (by day, by night, starting).
+// Places and sizes only: no colour, no word, no icon or destination chosen from the data (those are in
+// ../../parts/home.slint); tools/check-layout-files.py looks.
+
+import { BareButton, PrimaryButton } from "../../design/buttons.slint";
+import { Icons } from "../../design/icons.slint";
+import { Fit, Grid, Theme, Type } from "../../design/tokens.slint";
+import { AppState } from "../../state/app.slint";
+import { HomeState } from "../../state/home.slint";
+
+// What of this file is ready: companion.slint (`small-wanted`) draws a page with it only then, else the
+// desk layout's, scaled. To add one, draw it here and put `true`; nothing else has to change. Never
+// anything that depends on `Layout.small` or on the window's size.
+export global SmallHome {
+    // (Until the cards and the widget are drawn here: then `true`.)
+    out property <bool> home: HomeState.cards.length == 0 && !HomeState.widget-shown;
+    out property <bool> night: false;
+    out property <bool> starting: false;
+}
+
+export component SmallStartingPage inherits Rectangle {
+}
+
+export component SmallNightPage inherits Rectangle {
+}
+
+// Home: the time and the date over the contents, the actions in their column.
+export component SmallHomePage inherits Rectangle {
+    Text {
+        x: Grid.col-x;
+        y: 0;
+        width: Grid.col-width;
+        height: 120px;
+        text: AppState.clock;
+        font-family: "Inter Tnum";
+        font-size: Fit.text(Type.display);
+        font-weight: 300;
+        letter-spacing: -2px;
+        color: Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    Text {
+        x: Grid.col-x;
+        y: 124px;
+        width: Grid.col-width;
+        height: 40px;
+        text: AppState.date;
+        font-size: Fit.text(Type.body);
+        color: Theme.text-2;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    BareButton {
+        x: Grid.rail-x;
+        y: 0;
+        icon: Icons.view-dashboard-48;
+        label: AppState.t.ha-short;
+        clicked => { AppState.home-assistant-clicked(); }
+    }
+    PrimaryButton {
+        x: Grid.rail-x;
+        y: Grid.slot-height;
+        icon: Icons.microphone-44;
+        label: AppState.t.talk;
+        clicked => { AppState.talk-clicked(); }
+    }
+    BareButton {
+        x: Grid.rail-x;
+        y: 2 * Grid.slot-height;
+        icon: Icons.dots-horizontal-48;
+        label: AppState.t.more;
+        clicked => { AppState.page = "altro"; }
+    }
+}

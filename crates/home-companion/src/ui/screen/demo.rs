@@ -147,7 +147,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 300] = [
+pub const DEMO_STATES: [&str; 301] = [
     "home",
     "cards",
     "cards-setup",
@@ -302,6 +302,7 @@ pub const DEMO_STATES: [&str; 300] = [
     "music-ambient",
     "music-inbar",
     "music-inbar-video",
+    "home-empty",
     "cards-0",
     "cards-1",
     "cards-2",
@@ -842,6 +843,12 @@ impl Demo {
             "mic-off-dnd" => Demo {
                 mic_switch_off: true,
                 dnd: true,
+                ..home.clone()
+            },
+            // No card and no widget.
+            "home-empty" => Demo {
+                cards: true,
+                cards_n: Some(0),
                 ..home.clone()
             },
             "cards-0" | "cards-1" | "cards-2" | "cards-3" | "cards-4" => Demo {

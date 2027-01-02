@@ -149,7 +149,9 @@ macro_rules! methods {
                 .on_card_action(move |i, n| f(i.max(0) as usize, n.max(0) as usize))
         }
         fn set_home_compact(&self, on: bool) {
-            self.global::<$m::Grid>().set_compact(on);
+            // (Not on a small panel: its home has three cards, never four.)
+            self.global::<$m::Grid>()
+                .set_compact(on && !fit::small_panel());
             self.global::<$m::HomeState>().set_home_compact(on);
         }
         fn on_home_compact_changed(&self, f: impl Fn(bool) + 'static) {

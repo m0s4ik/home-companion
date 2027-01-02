@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The small layout (960x480) of what rings.
+// Places and sizes only: no colour, no word, no icon or destination chosen from the data (those are in
+// ../../parts/ringing.slint); tools/check-layout-files.py looks.
+
+// What of this file is ready: companion.slint (`small-wanted`) draws a page with it only then, else the
+// desk layout's, scaled. To add one, draw it here and put `true`; nothing else has to change. Never
+// anything that depends on `Layout.small` or on the window's size.
+export global SmallRinging {
+    out property <bool> ringing: false;
+}
+
+export component SmallRingingPage inherits Rectangle {
+}

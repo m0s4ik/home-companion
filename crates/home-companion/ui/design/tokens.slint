@@ -36,26 +36,46 @@ export global Theme {
     out property <color> scrim: #000000b3;
 }
 
+// Which of the two layouts is drawn: the desk (1280x800, pages/) or the small one (960x480 at its own
+// pixels, layouts/small/), for low and wide panels. All of it is set by Rust (ui/fit.rs, `apply_layout`).
+export global Layout {
+    // The panel is a small one: a page with a small layout is drawn with it, the others with the desk's,
+    // scaled. It never changes while the body runs.
+    in property <bool> small-panel: false;
+    // The small layout is the one drawn now: the tokens below have its values.
+    in property <bool> small: false;
+    // (It changes between two frames. What is always there and animated, the board or the control center,
+    // animates a part of the window's size, never a length that depends on it: it would be seen moving.)
+    // The window asks for the other layout (companion.slint, `small-wanted`).
+    callback switch(bool);
+}
+
 // The type scale (Inter; "Inter Tnum" = Inter with tabular digits). Eight sizes, two Light ones:
 // fewer sizes, fewer glyph atlas entries. Light only at 160 and 96 (thin stems below that go grey
-// from the sofa).
+// from the sofa). The small layout is looked at from nearer and has less room: its large sizes are smaller,
+// the ones that are read stay.
 export global Type {
-    out property <length> display: 160px;   // the clock (Inter Tnum Light, -2 px tracking)
-    out property <length> hero: 96px;       // a finished timer's name (Light)
-    out property <length> title: 48px;      // state phrases ("La ascolto…"), dialogs' digits
+    out property <length> display: Layout.small ? 104px : 160px;   // the clock (Inter Tnum Light, -2 px tracking)
+    out property <length> hero: Layout.small ? 72px : 96px;        // a finished timer's name (Light)
+    out property <length> title: Layout.small ? 40px : 48px;      // state phrases ("La ascolto…"), dialogs' digits
     out property <length> headline: 40px;   // notice and music titles; countdowns, alarm times (Tnum)
     out property <length> page: 34px;       // page titles, the answer, the date line
     out property <length> body: 28px;       // card titles, rows, tiles
-    out property <length> reading: 24px;    // chat, hints, second lines, action labels
+    out property <length> reading: 24px;    // chat, hints, second lines
+    out property <length> action: Layout.small ? 20px : 24px;  // the labels of the screen's actions
     out property <length> caption: 20px;    // timestamps, section titles (Medium, tracked)
 }
 
 // A panel the software renderer draws at another scale (ui/fit.rs: the Echo Show, 0.6). It cuts the
 // size of a text to whole pixels, takes one pixel of every few of a picture, and gives a thin ring
 // whole pixels only: here everything is asked for at the size it will really have. Rust sets
-// `scale` there and nowhere else: at 1 each function gives back what it is given.
+// `scale` and `resample` there and nowhere else: without them each function gives back what it is given.
 export global Fit {
     in property <float> scale: 1;
+    // A small panel (Layout.small-panel): at scale 1 too, lengths are made whole and pictures asked for at
+    // their size on the panel.
+    in property <bool> resample: false;
+    property <bool> plain: root.scale == 1 && !root.resample;
     // The picture on so many panel pixels, its corners rounded; keep: it will be asked for again.
     pure callback picture(source: image, width: int, height: int, radius: float, keep: bool) -> image;
     // The size of a text: the nearest that is whole on the panel (a hair more, never cut to less).
@@ -64,15 +84,15 @@ export global Fit {
     }
     // A length: the nearest that is whole on the panel.
     public pure function snap(size: length) -> length {
-        return root.scale == 1 ? size : round(size / 1px * root.scale) / root.scale * 1px;
+        return root.plain ? size : round(size / 1px * root.scale) / root.scale * 1px;
     }
     // The same, never less: what fills a box, which cuts the rest.
     public pure function fill(size: length) -> length {
-        return root.scale == 1 ? size : ceil(size / 1px * root.scale - 0.01) / root.scale * 1px;
+        return root.plain ? size : ceil(size / 1px * root.scale - 0.01) / root.scale * 1px;
     }
     // A picture drawn `width` x `height` (snapped or filling, above), covering them.
     public pure function shown(source: image, width: length, height: length, radius: length, keep: bool) -> image {
-        return root.scale == 1 ? source : root.picture(source, round(width / 1px * root.scale),
+        return root.plain ? source : root.picture(source, round(width / 1px * root.scale),
             round(height / 1px * root.scale), radius / 1px * root.scale, keep);
     }
 }
@@ -91,7 +111,9 @@ export global Motion {
 export global Grid {
     // The two zones. The stage (x 0..424, a third of the screen: the character's 27 % and 3 %
     // on each side) belongs to the character: nothing is drawn over it.
-    out property <length> stage-width: 424px;
+    // On the small layout the same pixels of the panel as on the desk's scaled one (0.6): the character
+    // stands still while the layout changes.
+    out property <length> stage-width: Layout.small ? 424px * 0.6 : 424px;
     // The screen's width: 1280 on the reference panel (1280x800); a wider one (Rust sets it, ui/fit.rs)
     // gives what it has more to the desk column. The layout uses 800 of its
     // height, which is more only on a panel narrower than 16:10.
@@ -101,27 +123,34 @@ export global Grid {
     // by Rust with the pose. The desk column then starts 48 px further right, as wide as what is
     // left (760 at 1280, the music bar's width); its right edge never moves.
     in-out property <bool> wide-stage: false;
-    out property <length> wide-col-x: 472px;
+    out property <length> wide-col-x: Layout.small ? 288px : 472px;
     // The desk column, where everything else lives: at 1280, x 424..1232, centre 828 (beside a
     // wide scene x 472..1232, centre 852).
-    out property <length> col-x: self.wide-stage ? self.wide-col-x : self.stage-width;
-    out property <length> col-width: self.screen-width - 48px - self.col-x;
+    out property <length> col-x: self.wide-stage ? self.wide-col-x : Layout.small ? 256px : self.stage-width;
+    // (The small layout, at 960: x 256..800, centre 528; beside a wide scene 288..800.)
+    out property <length> col-width: self.screen-width - (Layout.small ? 160px : 48px) - self.col-x;
     out property <length> col-cx: self.col-x + self.col-width / 2;
+    // The small layout's actions: a column of three slots at the right of the contents, in the place of
+    // the band at the bottom; the middle one is the gold one. Slot n is at y n * slot-height.
+    out property <length> rail-x: self.screen-width - 152px;
+    out property <length> rail-width: 128px;
     // Bands of the desk column (y): page header 32..96, time band 48..290, middle band 312..600 (compact: 0..218 and 228..616)
     // (pages: 112..608, scrolling inside), action band 640..776 (compact: 656..792).
-    out property <length> header-y: 32px;
+    out property <length> header-y: Layout.small ? 8px : 32px;
     // The compact home (Settings → Screen): the clock higher, the band from 228 with four cards
     // (4 x 88 + 3 x 12), the action band 16 px lower everywhere; else the normal one, three cards.
+    // (Never on a small panel: Rust.)
     in-out property <bool> compact: false;
-    out property <length> cards-y: self.compact ? 228px : 312px;
+    out property <length> cards-y: Layout.small ? 176px : self.compact ? 228px : 312px;
     out property <length> cards-height: self.compact ? 388px : 288px;
-    out property <length> page-y: 112px;
-    out property <length> page-height: 496px;
+    out property <length> page-y: Layout.small ? 80px : 112px;
+    out property <length> page-height: Layout.small ? self.screen-height - 88px : 496px;
     out property <length> band-y: self.compact ? 656px : 640px;
     // The action band's three slots (160 x 136 each), centred at col-cx - 200, col-cx, col-cx + 200.
+    // (The small layout has the column above instead: 128 x 160 each.)
     out property <length> slot-dx: 200px;
-    out property <length> slot-width: 160px;
-    out property <length> slot-height: 136px;
+    out property <length> slot-width: Layout.small ? self.rail-width : 160px;
+    out property <length> slot-height: Layout.small ? 160px : 136px;
     // Sizes.
     out property <length> card-height: 88px;
     out property <length> card-gap: 12px;

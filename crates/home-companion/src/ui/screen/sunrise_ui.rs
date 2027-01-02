@@ -288,6 +288,15 @@ impl<S: Screen> Ui<S> {
         }
     }
 
+    /// The landscape in another layout's scale.
+    pub(super) fn sunrise_again(&self) {
+        if self.sunrise.seen() {
+            self.sunrise.drawn_size.set((0, 0));
+            let shown = self.motion.borrow().shown;
+            self.draw_dawn(shown);
+        }
+    }
+
     /// Somebody is up (a touch, a key, the screen put to sleep) or the alarm rings: no light for
     /// the alarms whose sunrise has begun.
     pub(super) fn sunrise_over(&self, by: &str) {

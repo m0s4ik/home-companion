@@ -304,7 +304,7 @@ fn run(a: &args::Args, cfg: Config, first: home_companion::settings::FirstStart)
         Kind::Software | Kind::Headless => {
             let size = a.size.unwrap_or((SCREEN_W, SCREEN_H));
             let fb = Path::new(&cfg.ui.framebuffer);
-            match renderer::prepare_fb_sized(kind, fb, rotation, size) {
+            match renderer::prepare_fb_sized(kind, fb, rotation, size, &cfg.ui.layout) {
                 Ok(p) => go(
                     a, &cfg, p, character, opts, model, info, bind, allowed, settings,
                 ),

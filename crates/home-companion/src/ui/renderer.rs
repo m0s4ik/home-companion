@@ -197,7 +197,14 @@ pub struct Prepared<S: Screen> {
 }
 
 impl<S: Screen> Prepared<S> {
-    /// The window in logical pixels, what touches are in (the GPU path has the reference panel).
+    /// The tests draw by themselves.
+    #[cfg(test)]
+    pub fn take_output(&mut self) -> (Rc<MinimalSoftwareWindow>, Output) {
+        self.fb.take().expect("a window of platform_fb.rs")
+    }
+
+    /// The window in logical pixels, what touches are in (the GPU path has the reference panel): on a
+    /// small panel too the desk layout's, whatever is drawn ([`fit::touched`]).
     pub fn logical_size(&self) -> (f32, f32) {
         match &self.fb {
             Some((_, out)) => {
@@ -217,15 +224,18 @@ pub fn prepare_fb(
     rotation: u32,
 ) -> Result<Prepared<super::sw::CompanionWindow>, String> {
     let size = (platform_fb::SCREEN_W, platform_fb::SCREEN_H);
-    prepare_fb_sized(kind, framebuffer, rotation, size)
+    prepare_fb_sized(kind, framebuffer, rotation, size, "auto")
 }
 
-/// As `prepare_fb`; `headless` is the screen's size (landscape, pixels) without a framebuffer.
+/// As `prepare_fb`; `headless` is the screen's size (landscape, pixels) without a framebuffer, `layout`
+/// is `ui.layout`. The window starts with the desk layout: on a small panel the screen's controller
+/// takes the small one as soon as there is something to show with it.
 pub fn prepare_fb_sized(
     kind: Kind,
     framebuffer: &Path,
     rotation: u32,
     headless: (u32, u32),
+    layout: &str,
 ) -> Result<Prepared<super::sw::CompanionWindow>, String> {
     let fb = if kind == Kind::Software {
         match Framebuffer::open(framebuffer) {
@@ -254,6 +264,19 @@ pub fn prepare_fb_sized(
     let out = Output::sized(fb, rotation, headless);
     let size = out.window_size();
     let fit = fit::fit(size.width, size.height);
+    let small = match layout {
+        "desk" => false,
+        "small" => true,
+        _ => fit::choose(size.width, size.height),
+    };
+    fit::set_small_panel(small.then_some((size.width, size.height)));
+    if small {
+        let f = fit::fit_small(size.width, size.height);
+        log::info!(
+            event = "small_layout", width = f.width, height = f.height, scale = f.scale;
+            "small layout {:.0}x{:.0} at scale {:.3}", f.width, f.height, f.scale
+        );
+    }
     if fit.scale != 1.0 {
         log::info!(
             "layout {:.0}x{:.0} at scale {:.3} on {}x{}",
@@ -272,10 +295,8 @@ pub fn prepare_fb_sized(
         <super::sw::CompanionWindow as Screen>::create().map_err(|e| format!("window: {e}"))?;
     fit::set_layout_width(fit.width);
     screen.set_screen_size(fit.width, fit.height);
-    if fit.scale != 1.0 {
-        fit::set_scale(fit.scale);
-        screen.set_scale(fit.scale);
-    }
+    fit::set_scale(fit.scale);
+    screen.set_scale(fit.scale);
     Ok(Prepared {
         screen,
         kind,
@@ -453,7 +474,8 @@ pub fn run<S: Screen>(p: Prepared<S>, ctx: UiContext) -> Result<(), String> {
             {
                 let mut arb = arbiter.borrow_mut();
                 if let Some(t) = &touch {
-                    for ev in t.try_iter() {
+                    for mut ev in t.try_iter() {
+                        (ev.x, ev.y) = fit::touched(ev.x, ev.y);
                         ui.remote_real_touch();
                         let on_sign = ev.kind == TouchKind::Down && ui.remote_sign_hit(ev.x, ev.y);
                         outs.extend(arb.real(ev, on_sign, now).into_iter().map(|o| (o, false)));
@@ -650,7 +672,7 @@ mod tests {
             "home-companion-turned-shot-{rotation}-{}",
             std::process::id()
         ));
-        let mut p = prepare_fb_sized(Kind::Headless, Path::new(""), 0, size).unwrap();
+        let mut p = prepare_fb_sized(Kind::Headless, Path::new(""), 0, size, "auto").unwrap();
         // Without a framebuffer nothing is turned: the buffer of a panel that is.
         let (window, _) = p.fb.take().unwrap();
         let mut out = Output::sized(None, rotation, size);
@@ -689,7 +711,7 @@ mod tests {
     fn a_screenshot_that_panics_is_an_error_and_the_screen_goes_on() {
         use slint::platform::software_renderer::RenderingRotation;
         let size = (960, 480);
-        let mut p = prepare_fb_sized(Kind::Headless, Path::new(""), 0, size).unwrap();
+        let mut p = prepare_fb_sized(Kind::Headless, Path::new(""), 0, size, "auto").unwrap();
         let (window, _) = p.fb.take().unwrap();
         let mut out = Output::sized(None, 90, size);
         platform_fb::draw(&window, &mut out);

@@ -4,7 +4,7 @@
 // What a finger presses: icons, the three kinds of action (bare, primary, pill), switches, steppers, chips.
 
 import { Icons } from "icons.slint";
-import { Fit, Grid, Motion, Theme } from "tokens.slint";
+import { Fit, Grid, Layout, Motion, Theme, Type } from "tokens.slint";
 
 // A soft tick under the finger: every control here calls it when it is pressed (Rust plays the
 // character's `tap` sound; Home Assistant's own page does not go through these).
@@ -55,8 +55,24 @@ export component Disc inherits Rectangle {
     }
 }
 
+// The label under an action, a little wider than its slot; on the small layout, whose slots stand one on
+// the other, as wide as the slot and on two lines when it needs them.
+component ActionLabel inherits Text {
+    in property <string> label;
+    x: Layout.small ? 0px : -20px;
+    y: Layout.small ? 108px : 104px;
+    width: Layout.small ? Grid.slot-width : Grid.slot-width + 40px;
+    text: root.label;
+    font-size: Fit.text(Type.action);
+    font-weight: 500;
+    horizontal-alignment: center;
+    wrap: Layout.small ? word-wrap : no-wrap;
+    overflow: elide;
+}
+
 // A bare action of the action band: the icon alone, no ring, the label under it. The box is the
-// same as PrimaryButton's so the three slots line up; the whole 160 x 136 box is the target.
+// same as PrimaryButton's so the three slots line up; the whole box (160 x 136; 128 x 160 on the small
+// layout) is the target.
 export component BareButton inherits Rectangle {
     in property <image> icon;
     in property <color> ink: Theme.text-2;
@@ -66,35 +82,30 @@ export component BareButton inherits Rectangle {
     // back does, instead of the tap.
     in property <bool> leaves: false;
     callback clicked();
+    // The small layout's slots have some room over the disc.
+    property <length> down: Layout.small ? 8px : 0px;
     width: Grid.slot-width;
     height: Grid.slot-height;
     // Pressed: a soft disc behind the icon, no animation.
     Rectangle {
-        x: 36px;
-        y: 4px;
+        x: (parent.width - self.width) / 2;
+        y: root.down + 4px;
         width: 88px;
         height: 88px;
         border-radius: 44px;
         background: touch.pressed ? Theme.surface-2 : transparent;
     }
     Icon {
-        x: 56px;
-        y: 24px;
+        x: (parent.width - self.width) / 2;
+        y: root.down + 24px;
         width: 48px;
         height: 48px;
         source: root.icon;
         color: !root.enabled ? Theme.text-2.with-alpha(0.35) : touch.pressed ? Theme.text : root.ink;
     }
-    if root.label != "": Text {
-        x: -20px;
-        y: 104px;
-        width: parent.width + 40px;
-        text: root.label;
-        font-size: Fit.text(24px);
-        font-weight: 500;
+    if root.label != "": ActionLabel {
+        label: root.label;
         color: root.enabled ? root.ink : Theme.text-2.with-alpha(0.35);
-        horizontal-alignment: center;
-        overflow: elide;
     }
     touch := TouchArea {
         enabled: root.enabled;
@@ -169,12 +180,14 @@ export component PrimaryButton inherits Rectangle {
     in property <color> tint: Theme.accent;
     in property <color> fill: Theme.accent-deep;
     callback clicked();
+    // The small layout's slots have some room over the disc.
+    property <length> down: Layout.small ? 8px : 0px;
     width: Grid.slot-width;
     height: Grid.slot-height;
     opacity: root.enabled ? 1.0 : 0.55;
     Disc {
-        x: 32px;
-        y: 0;
+        x: (parent.width - self.width) / 2;
+        y: root.down;
         width: Grid.primary-size;
         height: Grid.primary-size;
         fill: touch.pressed ? root.fill.brighter(0.5) : root.fill;
@@ -207,16 +220,9 @@ export component PrimaryButton inherits Rectangle {
             background: Theme.text;
         }
     }
-    if root.label != "": Text {
-        x: -20px;
-        y: 104px;
-        width: parent.width + 40px;
-        text: root.label;
-        font-size: Fit.text(24px);
-        font-weight: 500;
+    if root.label != "": ActionLabel {
+        label: root.label;
         color: Theme.text;
-        horizontal-alignment: center;
-        overflow: elide;
     }
     touch := TouchArea {
         enabled: root.enabled;

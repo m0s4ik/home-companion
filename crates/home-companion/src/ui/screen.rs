@@ -555,6 +555,8 @@ pub struct Ui<S: Screen> {
     /// frame of the pull).
     lamp: Option<LampArt>,
     lamp_drawn: Cell<(u8, u8, Option<u32>)>,
+    /// The state whose pose was set last.
+    posed: Cell<State>,
     /// The home's pose (a card's, or the moment's besides idle: `link`, `working`, `satisfied`,
     /// `nod`): the one drawn last, a reflex's nod waiting for the home, and until when
     /// the nod and the satisfied pose last (the satisfied one from when).
@@ -884,6 +886,7 @@ impl<S: Screen> Ui<S> {
             settings_timer: Timer::default(),
             lamp,
             lamp_drawn: Cell::new((0, 0, None)),
+            posed: Cell::new(State::Idle),
             home_pose: RefCell::new(Look::Own(State::Idle)),
             nod_pending: Cell::new(false),
             nod_until: Cell::new(None),
@@ -995,6 +998,7 @@ impl<S: Screen> Ui<S> {
                 }
             }
         }
+        ui.wire_layout();
         Ok(ui)
     }
 
@@ -1027,9 +1031,9 @@ impl<S: Screen> Ui<S> {
         let _ = self.core.send(CoreEvent::Ui(e));
     }
 
-    /// The home's cards: three, four on the compact home.
+    /// The home's cards: three, four on the compact home (which a small panel has not).
     fn max_cards(&self) -> usize {
-        if self.home_compact.get() {
+        if self.home_compact.get() && !super::fit::small_panel() {
             cards::MAX_CARDS_COMPACT
         } else {
             cards::MAX_CARDS

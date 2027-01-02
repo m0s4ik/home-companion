@@ -467,6 +467,13 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The software renderer at another scale: texts, pictures and rings at whole panel pixels
     /// (`Fit` of design/tokens.slint, ui/picture.rs).
     fn set_scale(&self, scale: f32);
+    /// A small panel (ui/fit.rs): the window asks for the layout that what is on screen wants.
+    fn on_switch_layout(&self, f: impl Fn(bool) + 'static);
+    /// What it wants now (always the desk's on another panel).
+    fn get_small_wanted(&self) -> bool;
+    /// On a small panel, draws from the next frame on with the small layout or the desk's scaled one:
+    /// the window's scale, its size in logical pixels and the tokens, all at once. False: it was so.
+    fn apply_layout(&self, small: bool) -> bool;
     /// The compact home (the clock higher, four cards) or the normal one.
     fn set_home_compact(&self, on: bool);
     fn on_home_compact_changed(&self, f: impl Fn(bool) + 'static);

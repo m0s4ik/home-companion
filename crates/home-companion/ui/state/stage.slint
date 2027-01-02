@@ -3,7 +3,7 @@
 
 // The character on its stage: the pose, the frame of an animation, the props, how large.
 
-import { Grid } from "../design/tokens.slint";
+import { Grid, Layout } from "../design/tokens.slint";
 import { AppState } from "app.slint";
 
 export global StageState {
@@ -40,14 +40,16 @@ export global StageState {
     in property <image> portrait;
     // The stage's geometry (Rust reads it to place the mouth).
     out property <length> character-cx: Grid.stage-width / 2;
-    out property <length> character-top: 30px;
-    out property <length> character-height: 740px;
+    out property <length> character-top: Layout.small ? 18px : 30px;
+    out property <length> character-height: Layout.small ? 444px : 740px;
+    // What stands by the character (the props, the notes) is measured for one 740 px tall.
+    out property <float> k: Layout.small ? 0.6 : 1;
     // Where a scene wider than the stage may reach (Rust: stage::Room): beside the wide stage's
     // column down to the end of the middle band, under it as far as the first action. On the
     // compact home, whose bands end 16 px lower, the whole scene stands 16 px lower.
     out property <length> scene-beside: Grid.wide-col-x - 8px;
-    out property <length> scene-split: 312px + 288px + 8px;
-    out property <length> scene-below: (Grid.wide-col-x + Grid.screen-width - 48px) / 2 - Grid.slot-dx - Grid.slot-width / 2 - 16px;
+    out property <length> scene-split: Layout.small ? 472px : 312px + 288px + 8px;
+    out property <length> scene-below: Layout.small ? root.scene-beside : (Grid.wide-col-x + Grid.screen-width - 48px) / 2 - Grid.slot-dx - Grid.slot-width / 2 - 16px;
     out property <length> scene-drop: Grid.wide-stage && Grid.compact ? 16px : 0px;
     // The other pages use the column down to the bottom (lists, the music's bar): there the
     // scene is as much smaller as to stay beside it (Rust), on its left and its floor.

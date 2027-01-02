@@ -6,6 +6,22 @@
 use super::*;
 
 impl<S: Screen> Ui<S> {
+    /// On a small panel the window says which layout what is on screen wants (companion.slint,
+    /// `small-wanted`): changed here at once, before the next frame is drawn.
+    pub(super) fn wire_layout(self: &Rc<Self>) {
+        let ui = Rc::downgrade(self);
+        self.screen.on_switch_layout(move |small| {
+            if let Some(ui) = ui.upgrade()
+                && ui.screen.apply_layout(small)
+            {
+                ui.layout_changed();
+            }
+        });
+        if self.screen.apply_layout(self.screen.get_small_wanted()) {
+            self.layout_changed();
+        }
+    }
+
     pub(super) fn wire(self: &Rc<Self>) {
         self.wire_home();
         self.wire_brain();

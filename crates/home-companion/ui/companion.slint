@@ -23,7 +23,14 @@ import { Icons } from "design/icons.slint";
 import { Lamp } from "design/lamp.slint";
 import { VolumeHud } from "design/levels.slint";
 import { CornerClock } from "design/page.slint";
-import { Fit, Grid, Theme } from "design/tokens.slint";
+import { Fit, Grid, Layout, Theme } from "design/tokens.slint";
+import { SmallConversation, SmallConversationPage } from "layouts/small/conversation.slint";
+import { SmallHome, SmallHomePage, SmallNightPage, SmallStartingPage } from "layouts/small/home.slint";
+import { SmallNewsPage, SmallRadio, SmallRadioPage, SmallStationsPage } from "layouts/small/radio.slint";
+import { SmallRinging, SmallRingingPage } from "layouts/small/ringing.slint";
+import {
+    SmallNewAlarmDialog, SmallNewTimerDialog, SmallTimers, SmallTimersPage,
+} from "layouts/small/timers.slint";
 import { AgendaPage } from "pages/agenda.slint";
 import { BoardIntroDialog, BoardPage, TileDialog } from "pages/board.slint";
 import { CameraPage, PhotoDeleteDialog, PhotoPage, PhotosPage } from "pages/camera.slint";
@@ -77,7 +84,7 @@ export { LaterRow } from "design/later.slint";
 export { CasaBridge, CasaMenuRow } from "pages/casa.slint";
 export { Feedback } from "design/buttons.slint";
 export { Status } from "design/page.slint";
-export { Grid, Fit, Motion } from "design/tokens.slint";
+export { Grid, Fit, Layout, Motion } from "design/tokens.slint";
 export { AppState } from "state/app.slint";
 export { StageState } from "state/stage.slint";
 export { BoardState } from "state/board.slint";
@@ -109,6 +116,22 @@ export { SoundsState, SoundTile } from "state/sounds.slint";
 export { SettingsState, VolumeMore, LanguageRow, WhatRow } from "state/settings.slint";
 export { Words } from "state/words.slint";
 
+// The pull down from the top edge of the desk that opens the control center.
+component ControlPull inherits Rectangle {
+    x: Grid.stage-width;
+    y: 0;
+    width: Grid.screen-width - Grid.stage-width;
+    height: 40px;
+    if !CasaBridge.visible && AppState.desk && !ControlState.control-open && !AppState.night && AppState.page != "mirror": TouchArea {
+        moved => {
+            if self.mouse-y - self.pressed-y > 48px {
+                ControlState.control-opened();
+                ControlState.control-open = true;
+            }
+        }
+    }
+}
+
 export component CompanionWindow inherits Window {
     // 1280 on the reference panel, more on a wider one (Grid.screen-width).
     in-out property <length> screen-width <=> Grid.screen-width;
@@ -135,11 +158,13 @@ export component CompanionWindow inherits Window {
     out property <length> remote-sign-h: remote-sign-box.height;
 
     // Its left edge (0 in place, the screen's width away) and how much of the home it covers.
-    property <length> board-x: BoardState.board-on ? BoardState.board-back : root.width - BoardState.board-pull;
-    animate board-x {
+    // As a part of the width, which changes with the layout (Layout.small) as it sets off.
+    property <float> board-out: BoardState.board-on ? BoardState.board-back / root.width : 1 - BoardState.board-pull / root.width;
+    animate board-out {
         duration: BoardState.board-finger ? 0ms : 400ms;
         easing: cubic-bezier(0.05, 0.7, 0.1, 1.0);
     }
+    property <length> board-x: root.width * root.board-out;
     property <float> board-cover: clamp(1 - root.board-x / root.width, 0, 1);
     // The pages' offset: the finger's, then animated to the next page or back to 0.
     property <length> board-shift: BoardState.board-slide;
@@ -193,6 +218,42 @@ export component CompanionWindow inherits Window {
             AppState.page = "home";
         }
     }
+
+    // ---- A small panel: which of the two layouts is drawn, the small one (layouts/small/) when all that is
+    // on screen has it, else the desk's, scaled. Each file of layouts/small/ says what it has ready (its
+    // `Small…` global): a page is added there, and here only if it has no name yet.
+    // Never anything that depends on `Layout.small` or on the window's size: it would swing.
+    property <bool> small-page: AppState.conversation ? SmallConversation.conversation
+        : AppState.ringing ? SmallRinging.ringing
+        : AppState.starting ? SmallHome.starting
+        : AppState.night-home ? SmallHome.night
+        : !AppState.desk ? false
+        : AppState.desk-page == "home" ? SmallHome.home
+        : AppState.desk-page == "timers" ? SmallTimers.timers
+        : AppState.desk-page == "radio" ? SmallRadio.radio
+        : AppState.desk-page == "stations" ? SmallRadio.stations
+        : AppState.desk-page == "news" ? SmallRadio.news
+        : false;
+    property <bool> small-dialog: AppState.dialog == ""
+        || (AppState.dialog == "new-timer" && SmallTimers.new-timer)
+        || (AppState.dialog == "new-alarm" && SmallTimers.new-alarm);
+    // What is drawn over every page, and has the desk layout only.
+    // (First what is animated, and read before the rest in `small-wanted`: a value nobody reads is not
+    // animated.)
+    property <bool> desk-over: root.mirror-in + root.board-in + root.control-in > 0
+        || CasaBridge.visible || MirrorState.mirroring || BoardState.board-on || BoardState.board-finger || ControlState.control-open
+        || AskState.ask-shown || AskState.ask-done || AskState.ask-pin-open || (AskState.done-shown && AskState.done-popup)
+        || IntercomState.intercom-shown || UpdateState.restart-shown || PanelState.remote-sign != "";
+    out property <bool> small-wanted: Layout.small-panel && !root.desk-over && root.small-page && root.small-dialog;
+    changed small-wanted => {
+        Layout.switch(root.small-wanted);
+    }
+    // The board and the control center on their way out (the same times as theirs): until they are gone
+    // the home under them stays as it is.
+    property <float> board-in: BoardState.board-on ? 1 : 0;
+    animate board-in { duration: 400ms; }
+    property <float> control-in: ControlState.control-open ? 1 : 0;
+    animate control-in { duration: 260ms; }
 
     // Where the pop-ups over everything are centred: on the desk column while the character is on
     // the stage (they never cover it), on the screen over a full view (Home Assistant, mirroring).
@@ -250,15 +311,23 @@ export component CompanionWindow inherits Window {
     // ---- The stage: the character. Nothing else is drawn there.
     Stage { }
 
-    if AppState.starting && !AppState.conversation && !AppState.ringing: StartingPage { }
+    // (Under the small layout's pages: their headers' "back" and the first action reach the top edge.)
+    if Layout.small: ControlPull { }
 
-    if AppState.night-home: NightPage { }
+    if AppState.starting && !AppState.conversation && !AppState.ringing && !Layout.small: StartingPage { }
+    if AppState.starting && !AppState.conversation && !AppState.ringing && Layout.small: SmallStartingPage { }
 
-    if AppState.desk && AppState.desk-page == "home" && !AppState.night: HomePage { }
+    if AppState.night-home && !Layout.small: NightPage { }
+    if AppState.night-home && Layout.small: SmallNightPage { }
 
-    if AppState.conversation: ConversationPage { }
+    if AppState.desk && AppState.desk-page == "home" && !AppState.night && !Layout.small: HomePage { }
+    if AppState.desk && AppState.desk-page == "home" && !AppState.night && Layout.small: SmallHomePage { }
 
-    if AppState.ringing: RingingPage { }
+    if AppState.conversation && !Layout.small: ConversationPage { }
+    if AppState.conversation && Layout.small: SmallConversationPage { }
+
+    if AppState.ringing && !Layout.small: RingingPage { }
+    if AppState.ringing && Layout.small: SmallRingingPage { }
 
     if AppState.noticing: NoticePage { }
 
@@ -276,7 +345,8 @@ export component CompanionWindow inherits Window {
 
     if AppState.desk && AppState.desk-page == "chat": ChatPage { }
 
-    if AppState.desk && AppState.desk-page == "timers": TimersPage { }
+    if AppState.desk && AppState.desk-page == "timers" && !Layout.small: TimersPage { }
+    if AppState.desk && AppState.desk-page == "timers" && Layout.small: SmallTimersPage { }
 
     if AppState.desk && AppState.desk-page == "settings": SettingsPage { }
 
@@ -368,11 +438,14 @@ export component CompanionWindow inherits Window {
 
     if AppState.desk && AppState.desk-page == "player": PlayerPage { }
 
-    if AppState.desk && AppState.desk-page == "radio": RadioPage { }
+    if AppState.desk && AppState.desk-page == "radio" && !Layout.small: RadioPage { }
+    if AppState.desk && AppState.desk-page == "radio" && Layout.small: SmallRadioPage { }
 
-    if AppState.desk && AppState.desk-page == "stations": StationsPage { }
+    if AppState.desk && AppState.desk-page == "stations" && !Layout.small: StationsPage { }
+    if AppState.desk && AppState.desk-page == "stations" && Layout.small: SmallStationsPage { }
 
-    if AppState.desk && AppState.desk-page == "news": NewsPage { }
+    if AppState.desk && AppState.desk-page == "news" && !Layout.small: NewsPage { }
+    if AppState.desk && AppState.desk-page == "news" && Layout.small: SmallNewsPage { }
 
     if AppState.desk && AppState.desk-page == "sounds": SoundsPage { }
 
@@ -386,7 +459,8 @@ export component CompanionWindow inherits Window {
 
     if AppState.desk && TimersState.undo-text != "": UndoChip { }
 
-    if (ControlState.dnd || ControlState.mic-off) && (AppState.night-home || (AppState.desk && AppState.desk-page == "home" && !Grid.compact)): QuietSigns { }
+    // (The small layout has them at the end of the date line, as the compact home.)
+    if (ControlState.dnd || ControlState.mic-off) && (AppState.night-home || (AppState.desk && AppState.desk-page == "home" && !Grid.compact)) && !Layout.small: QuietSigns { }
 
     // ---- The time, small at the top right, where a screen has no clock of its own: the
     // conversation, a ringing timer, a due reminder, the link and first-start pages (the home and
@@ -410,8 +484,10 @@ export component CompanionWindow inherits Window {
     if AppState.dialog == "unlink": UnlinkDialog { }
     if AppState.dialog == "forget": ForgetDialog { }
     if AppState.dialog == "clear": ClearChatDialog { }
-    if AppState.dialog == "new-timer": NewTimerDialog { }
-    if AppState.dialog == "new-alarm": NewAlarmDialog { }
+    if AppState.dialog == "new-timer" && !Layout.small: NewTimerDialog { }
+    if AppState.dialog == "new-timer" && Layout.small: SmallNewTimerDialog { }
+    if AppState.dialog == "new-alarm" && !Layout.small: NewAlarmDialog { }
+    if AppState.dialog == "new-alarm" && Layout.small: SmallNewAlarmDialog { }
     if AppState.dialog == "briefing": BriefingDialog { }
     }
 
@@ -490,18 +566,7 @@ export component CompanionWindow inherits Window {
     // ---- The control center: a pull down from the top edge of the desk (never over the stage),
     // what is on at a glance and the levels; a tap on the stage, a swipe up or the chevron closes
     // it. Not over Home Assistant's view (its own pages scroll from the top).
-    if !CasaBridge.visible && AppState.desk && !ControlState.control-open && !AppState.night && AppState.page != "mirror": TouchArea {
-        x: Grid.stage-width;
-        y: 0;
-        width: root.width - Grid.stage-width;
-        height: 40px;
-        moved => {
-            if self.mouse-y - self.pressed-y > 48px {
-                ControlState.control-opened();
-                ControlState.control-open = true;
-            }
-        }
-    }
+    if !Layout.small: ControlPull { }
     if ControlState.control-open: TouchArea {
         x: 0;
         width: Grid.stage-width;

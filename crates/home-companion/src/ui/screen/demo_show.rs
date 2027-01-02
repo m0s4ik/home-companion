@@ -798,6 +798,9 @@ impl<S: Screen> Ui<S> {
                 shown.truncate(n);
             }
             self.screen.set_cards(&shown);
+            if d.cards_n == Some(0) && !d.compact {
+                self.widget_on.borrow_mut().clear();
+            }
             // The widget in the slots these cards leave (refresh_home is skipped for them).
             *self.card_kinds.borrow_mut() = shown.iter().map(|c| c.kind).collect();
             self.cards_slots.set(shown.iter().map(|c| c.slots()).sum());

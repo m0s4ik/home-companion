@@ -119,6 +119,11 @@ macro_rules! impl_screen {
             fn create() -> Result<Self, slint::PlatformError> {
                 let ui = $m::CompanionWindow::new()?;
                 ui.global::<$m::Motion>().on_part(part_of_turn);
+                let pictures = std::cell::RefCell::new(picture::Pictures::default());
+                let fit = ui.global::<$m::Fit>();
+                fit.on_picture(move |image, w, h, radius, keep| {
+                    pictures.borrow_mut().get(image, w, h, radius, keep)
+                });
                 Ok(ui)
             }
             fn window(&self) -> &slint::Window {
@@ -153,12 +158,43 @@ macro_rules! impl_screen {
                 $m::CompanionWindow::set_screen_height(self, h);
             }
             fn set_scale(&self, scale: f32) {
+                let small = fit::small_panel();
+                self.global::<$m::Layout>().set_small_panel(small);
                 let fit = self.global::<$m::Fit>();
-                let pictures = std::cell::RefCell::new(picture::Pictures::default());
-                fit.on_picture(move |image, w, h, radius, keep| {
-                    pictures.borrow_mut().get(image, w, h, radius, keep)
-                });
+                fit.set_resample(fit::resample());
                 fit.set_scale(scale);
+            }
+            fn on_switch_layout(&self, f: impl Fn(bool) + 'static) {
+                self.global::<$m::Layout>().on_switch(f)
+            }
+            fn get_small_wanted(&self) -> bool {
+                $m::CompanionWindow::get_small_wanted(self)
+            }
+            fn apply_layout(&self, small: bool) -> bool {
+                let layout = self.global::<$m::Layout>();
+                if layout.get_small() == small {
+                    return false;
+                }
+                let Some(to) = fit::take_layout(small) else {
+                    return false;
+                };
+                log::debug!(
+                    "layout: {} at scale {:.3}",
+                    if small { "small" } else { "desk" },
+                    to.scale
+                );
+                let window = ComponentHandle::window(self);
+                let size = window.size();
+                window.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged {
+                    scale_factor: to.scale,
+                });
+                window.set_size(size);
+                layout.set_small(small);
+                self.set_screen_size(to.width, to.height);
+                self.global::<$m::Fit>().set_scale(to.scale);
+                platform_fb::draw_whole();
+                window.request_redraw();
+                true
             }
             state::app::methods!($m);
             state::stage::methods!($m);

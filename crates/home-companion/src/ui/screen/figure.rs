@@ -238,6 +238,7 @@ impl<S: Screen> Ui<S> {
     }
 
     pub(super) fn set_pose(&self, app: &S, state: State) {
+        self.posed.set(state);
         if state == State::Idle && self.desk.borrow().night_shown {
             let night = self.night_pose();
             self.put_pose(app, State::Idle, night);
@@ -487,6 +488,24 @@ impl<S: Screen> Ui<S> {
         };
         *self.night_pose.borrow_mut() = Some(image.clone());
         image
+    }
+
+    /// The layout drawn changed (`Screen::apply_layout`): what Rust places on the stage and in the
+    /// widget, in the new one's pixels.
+    pub(super) fn layout_changed(&self) {
+        set_mouth(&self.screen, &self.character);
+        self.set_pose(&self.screen, self.posed.get());
+        let playing = {
+            let m = self.motion.borrow();
+            let clip = m.playhead.as_ref().map(|p| p.clip.clone());
+            clip.filter(|_| m.shown != Show::Pose)
+        };
+        if let Some(c) = playing {
+            let (x, y, w, h) = self.frame_rect(&c.anim);
+            self.screen.set_frame_rect(x, y, w, h);
+        }
+        self.sunrise_again();
+        self.render_board_widget();
     }
 
     /// Shows a phase: screen state, pose, idle phrase, animation, backlight.
@@ -786,7 +805,7 @@ impl<S: Screen> Ui<S> {
     /// Those of a scene fitted to the stage are reduced with it (stage.rs); the others need no pose
     /// read to know.
     pub(super) fn reduced_size(&self, a: &Animation) -> Option<(u32, u32)> {
-        if super::super::fit::scale() == 1.0 {
+        if super::super::fit::scale() == 1.0 && !super::super::fit::resample() {
             return None;
         }
         let state = clip_state(&a.name)

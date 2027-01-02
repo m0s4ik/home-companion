@@ -11,8 +11,10 @@
 use character::{Crop, Rgb, State};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
-/// Free on each side of a scene that had to be fitted.
+/// Free on each side of a scene that had to be fitted, for a character [`TALL`].
 const MARGIN: f32 = 8.0;
+/// The character on the desk layout; the small one's is smaller, its margins with it.
+const TALL: f32 = 740.0;
 
 /// The stage: it starts at x 0, the character centred on it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -29,6 +31,12 @@ pub struct Place {
     pub left: f32,
     pub top: f32,
     pub scale: f32,
+}
+
+impl Stage {
+    fn margin(&self) -> f32 {
+        MARGIN * self.height / TALL
+    }
 }
 
 impl Place {
@@ -91,7 +99,7 @@ pub fn place_wide(s: Stage, crop: Crop, figure: &Figure, room: Room) -> Option<W
     }
     let floor = y + h;
     let at = |scale: f32| Place {
-        left: MARGIN - (f[0] - crop.x0 as f32) * scale,
+        left: s.margin() - (f[0] - crop.x0 as f32) * scale,
         top: floor - (f[3] - crop.y0 as f32) * scale,
         scale,
     };
@@ -122,7 +130,7 @@ pub fn place_wide(s: Stage, crop: Crop, figure: &Figure, room: Room) -> Option<W
     Some(Wide {
         place: home,
         page_scale: page.scale / home.scale,
-        left: MARGIN,
+        left: s.margin(),
         floor,
     })
 }
@@ -141,7 +149,7 @@ pub fn place(s: Stage, crop: Crop, figure: Option<[f32; 4]>) -> Place {
     if x >= 0.0 && x + w <= s.width {
         return plain;
     }
-    let shrink = ((s.width - 2.0 * MARGIN) / w).min(1.0);
+    let shrink = ((s.width - 2.0 * s.margin()) / w).min(1.0);
     let scale = scale * shrink;
     Place {
         // The figure centred, its lowest point where it was.

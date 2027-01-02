@@ -8,7 +8,7 @@ import { Dialog } from "../design/dialogs.slint";
 import { Icons } from "../design/icons.slint";
 import { AlarmLine, TimerLine } from "../design/lines.slint";
 import { Group, PageHeader, Row, SectionTitle } from "../design/page.slint";
-import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { Fit, Grid, Layout, Theme } from "../design/tokens.slint";
 import { AppState } from "../state/app.slint";
 import { BrainState } from "../state/brain.slint";
 import { TimersState } from "../state/timers.slint";
@@ -199,7 +199,7 @@ export component TimersPage inherits Rectangle {
 // The undo chip after a timer or an alarm was removed (5 s), above the action band.
 export component UndoChip inherits Rectangle {
     x: Grid.col-cx - self.width / 2;
-    y: 560px;
+    y: Layout.small ? 400px : 560px;
     width: undo-label.preferred-width + 200px;
     height: 64px;
     border-radius: 32px;
