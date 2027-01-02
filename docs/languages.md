@@ -10,7 +10,7 @@ language set in Home Assistant, the device still works (Home Assistant answers i
 reflexes. The German and Dutch texts of the newer parts (the widgets, the browser panel, the board, the radio,
 the sounds, the intercom) are machine translations for now: corrections welcome.
 
-Japanese: the screen, translated by [yoshem0n](https://github.com/yoshem0n) (the newest texts are still in English). It
+Japanese: the screen, translated by [yoshem0n](https://github.com/yoshem0n) (the newest texts are ours, for them to look over). It
 has no reflexes yet: what is said goes through Home Assistant.
 
 Adding a language: a `locales/<lang>.toml`, a `characters/alfred/grammar/<lang>.toml`, the number words in
