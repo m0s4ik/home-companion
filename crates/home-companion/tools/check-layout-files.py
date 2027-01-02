@@ -16,7 +16,8 @@ import sys
 
 UI = pathlib.Path(__file__).resolve().parent.parent / "ui"
 FONTS = {"Inter", "Inter Tnum"}
-COLOUR = re.compile(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsv\(|\bColors\.")
+COLOUR = re.compile(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsv\(|\bColors\."
+    r"|(?:\bcolor|\bbackground|-color)\s*:[^;]*\b(?:black|white|red|green|blue|yellow|orange|gr[ae]y|gold|brown|pink|purple|cyan|magenta)\b")
 STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
 # The names companion.slint compares `desk-page`, `page` and `dialog` with.
 NAMED = re.compile(r'\b(?:desk-page|AppState\.page|AppState\.dialog)\s*==\s*"([^"]+)"')

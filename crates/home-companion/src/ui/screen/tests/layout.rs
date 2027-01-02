@@ -101,8 +101,12 @@ impl Small {
     }
 
     fn go(&mut self, page: &str) -> Vec<Bgrx> {
+        let (was, changes) = (self.is_small(), fit::CHANGES.get());
         self.ui.screen.set_page(page);
         assert!(self.round(), "nothing drawn for {page}");
+        // Once, or not at all: never there and back.
+        let once = u32::from(was != self.is_small());
+        assert_eq!(fit::CHANGES.get() - changes, once, "{page}");
         self.picture()
     }
 

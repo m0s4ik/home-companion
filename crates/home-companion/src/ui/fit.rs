@@ -31,6 +31,12 @@ thread_local! {
     static SMALL_NOW: Cell<bool> = const { Cell::new(false) };
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times the layout changed.
+    pub static CHANGES: Cell<u32> = const { Cell::new(0) };
+}
+
 /// The desk layout's width on this screen: 1280, or more on a panel wider than 16:10. The same while
 /// the small layout is drawn: who asks (the board, the trends, Home Assistant's view) has the desk's only.
 pub fn layout_width() -> f32 {
@@ -74,6 +80,8 @@ pub fn set_small_panel(size: Option<(u32, u32)>) {
 pub fn take_layout(small: bool) -> Option<Fit> {
     let (w, h) = SMALL.get()?;
     SMALL_NOW.set(small);
+    #[cfg(test)]
+    CHANGES.set(CHANGES.get() + 1);
     let f = if small { fit_small(w, h) } else { fit(w, h) };
     set_scale(f.scale);
     Some(f)
@@ -125,10 +133,17 @@ pub fn fit_small(w: u32, h: u32) -> Fit {
 
 /// Whether the small layout is the one for this panel: the one whose scale is nearer to 1 (the layouts'
 /// sizes are for the eye and the finger: the nearer to 1, the nearer to what they were drawn for). Never
-/// on a panel as high as the desk layout's (16:10) or higher, where a third of it would stay empty.
+/// on a panel that cannot have it ([`may_be_small`]).
 pub fn choose(w: u32, h: u32) -> bool {
     let far = |f: Fit| f.scale.ln().abs();
-    w as f32 / h as f32 > LAYOUT_W / LAYOUT_H && far(fit_small(w, h)) < far(fit(w, h))
+    may_be_small(w, h) && far(fit_small(w, h)) < far(fit(w, h))
+}
+
+/// Whether a panel may have the small layout at all: at least twice as wide as high. There the height
+/// gives both layouts their scale, and the desk's is 0.6 of the small one's: the 0.6 of design/tokens.slint
+/// and state/stage.slint, by which the character stays where it is from a page to the next.
+pub fn may_be_small(w: u32, h: u32) -> bool {
+    w >= 2 * h
 }
 
 fn fit_of((layout_w, layout_h): (f32, f32), w: u32, h: u32) -> Fit {
@@ -181,10 +196,14 @@ mod tests {
     #[test]
     fn the_layout_of_a_panel() {
         // The Echo Show 5 at its own pixels, and panels near it.
-        for (w, h) in [(960, 480), (800, 480), (1024, 600)] {
+        for (w, h) in [(960, 480), (1024, 480), (1024, 500), (1280, 480)] {
             assert!(choose(w, h), "{w}x{h}");
+            // The character's size is the same in both.
+            let (desk, small) = (fit(w, h).scale, fit_small(w, h).scale);
+            assert!((desk - 0.6 * small).abs() < 1e-4, "{w}x{h}");
         }
-        for (w, h) in [(1280, 800), (1920, 1200), (1280, 720), (1024, 768)] {
+        let desk = [(1280, 800), (1920, 1200), (1280, 720), (1024, 768)];
+        for (w, h) in desk.into_iter().chain([(800, 480), (1024, 600)]) {
             assert!(!choose(w, h), "{w}x{h}");
         }
         assert_eq!(

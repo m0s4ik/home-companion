@@ -39,7 +39,7 @@ wide. A panel wider than 16:10 gives the extra width to the desk column and the 
 width, and give 1 px lines a height of `max(1px, 1phx)` (at 0.6 a plain `1px` comes and goes). To see a page at a size: `--renderer headless --size 960x480`.
 
 **A small panel has a layout of its own** (preview): 960 x 480 logical pixels, drawn for 960 x 480 and not scaled. It is
-chosen by the panel (`fit::choose`: wider than 16:10, and nearer to 960 x 480 than to 1280 x 800), or by hand with
+chosen by the panel (`fit::choose`: at least twice as wide as high, and nearer to 960 x 480 than to 1280 x 800), or by hand with
 `[ui] layout = "desk"` or `"small"` (`"auto"`). The pages people look at from afar are in `ui/layouts/small/`; every
 other page is the desk's, scaled. The window changes its scale with the page (`Layout.small`; `small-wanted` in
 `companion.slint`, `apply_layout` in `ui/bridge.rs`): the character, its lamp and its props are the same pixels in both.
