@@ -424,14 +424,13 @@ export component Chip inherits Rectangle {
     }
 }
 
-// An action without its word, small: the home's, when it has no big buttons.
+// An action without its word, small: the home's, when it has no big buttons. (No disc: Home
+// Assistant's mark is not to be enclosed.)
 export component CornerButton inherits Rectangle {
     in property <image> icon;
     callback clicked();
     width: Grid.corner-size;
     height: self.width;
-    border-radius: self.width / 2;
-    background: touch.pressed ? Theme.surface-2 : transparent;
     Icon {
         width: Layout.small ? 36px : 48px;
         height: self.width;

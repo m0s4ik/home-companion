@@ -114,11 +114,11 @@ export component SmallHomePage inherits Rectangle {
     }
     if Grid.bare: HomeAssistantCorner {
         x: Grid.col-x;
-        y: 8px;
+        y: Grid.corner-y;
     }
     if Grid.bare: MoreCorner {
-        x: Grid.col-x;
-        y: 88px;
+        x: Grid.col-x + Grid.home-width - Grid.corner-size;
+        y: Grid.corner-y;
     }
 
     if BoardState.board-handle: BoardHandle {

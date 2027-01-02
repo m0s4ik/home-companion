@@ -2,3 +2,7 @@ The SVG files in this directory are Material Design Icons 7.4.47 by Pictogrammer
 (https://pictogrammers.com/library/mdi/), path data from the @mdi/js package, written one file
 per size by tools/make-icons.py. They are licensed under the Apache License, Version 2.0:
 https://www.apache.org/licenses/LICENSE-2.0
+
+home-assistant.svg is Home Assistant's own mark, path data from its frontend
+(https://github.com/home-assistant/frontend, Apache License 2.0). The logo is a trademark of the Open Home
+Foundation. This project is not affiliated with it.

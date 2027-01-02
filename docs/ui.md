@@ -105,8 +105,8 @@ Filled MDI glyphs as SVG files, one per size (`design/icons/<size>/<name>.svg`, 
 in `design/icons.slint` as `Icons.<name>-<size>`), drawn as `Image { colorize }`. femtovg fills MDI paths badly at
 these sizes (thin holes covered by anti-alias fringes); resvg rasterizes them cleanly, once per size, and the GPU
 draws a textured quad. Sizes: 48 the action band and tiles, 44 inside the gold disc, 40 the page header, 32 cards and
-weather, 28 rows and the HUD, 24 inside the timer ring. Glyphs: dock `view-dashboard` (HA), `microphone`,
-`dots-horizontal` (More); `home` only means "back to the character" (the button over Home Assistant);
+weather, 28 rows and the HUD, 24 inside the timer ring. Glyphs: dock `home-assistant` (HA: its own mark, never in a disc), `microphone`,
+`view-grid-plus-outline` (More); `home` only means "back to the character" (the button over Home Assistant);
 `timer-sand-full` for a heavy view, `plus` for "+1 minute", `timer-plus`/`alarm-plus` for new timers and alarms,
 `radio` for the radio, `equalizer` for the station on air, `heart` (gold) and `heart-plus` (`text-3`) for a
 favourite and a station to keep (filled glyphs only: no outline heart), `widgets` for Settings' row Widgets, `stop` for the radio off.
@@ -373,7 +373,7 @@ its ring and the gold fill) and No stays a target that wins.
 - **Screen**: night mode on/off, from, to; **Home** opens its own page (`home-look`): without the big buttons
   (`home_bare`, off by default) and the compact home, and under them the home in small as it becomes (`HomePicture`).
   Without the big buttons a touch on the character talks (and its mouth no longer opens the settings), Home Assistant
-  and More are two small icons beside the clock, and the cards have the room: one more on the desk, wider ones on a
+  and More are two small buttons at the sides of the clock, and the cards have the room: one more on the desk, wider ones on a
   small panel.
 - **Advanced** (`page == "advanced"`): what is set once: Music Assistant; Only its own room, with the room or Off; Poses;
   **Suspend {name}** → "Suspend {name}?" / "{name} won't listen or play until you press Vol+ or Vol–. A timer, an alarm or

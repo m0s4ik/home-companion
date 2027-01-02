@@ -113,7 +113,7 @@ export component HomePicture inherits Rectangle {
         }
     }
     // The big buttons: a band at the bottom, or the small home's column.
-    for a[n] in [Icons.view-dashboard-48, Icons.microphone-44, Icons.dots-horizontal-48]: PictureAction {
+    for a[n] in [Icons.home-assistant-48, Icons.microphone-44, Icons.view-grid-plus-outline-48]: PictureAction {
         icon: a;
         gold: n == 1;
         size: 96 * root.px;
@@ -121,12 +121,13 @@ export component HomePicture inherits Rectangle {
         x: root.small ? 824 * root.px : (828 + (n - 1) * 200 - 48) * root.px;
         y: root.small ? (8 + n * 160) * root.px : ((root.compact ? 656 : 640) + 4) * root.px;
     }
-    // Without them, two small ones beside the clock.
-    for a[n] in [Icons.view-dashboard-48, Icons.dots-horizontal-48]: PictureAction {
+    // Without them, two small ones at the sides of the clock.
+    for a[n] in [Icons.home-assistant-48, Icons.view-grid-plus-outline-48]: PictureAction {
         icon: a;
         size: (root.small ? 64 : 88) * root.px;
         shown: root.bare;
-        x: root.left;
-        y: root.small ? (8 + n * 80) * root.px : (32 + n * 96) * root.px;
+        x: n == 0 ? root.left : root.left + root.column - self.width;
+        y: (root.small ? 28 : root.compact ? 39 : 101) * root.px;
+        animate y { duration: 260ms; easing: ease-out; }
     }
 }

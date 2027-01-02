@@ -230,7 +230,7 @@ export component HomeCards inherits VerticalLayout {
     for c[i] in HomeState.cards: slot := Rectangle {
         property <image> icon: c.kind == "done" || c.kind == "done-undo" ? (AskState.done-later ? Icons.calendar-clock-32 : Icons.check-circle-32)
             : c.kind == "status" || c.kind == "link" ? Icons.cloud-off-32
-            : c.kind == "setup" ? Icons.view-dashboard-32
+            : c.kind == "setup" ? Icons.home-assistant-32
             : c.kind == "message" ? Icons.bell-32
             : c.kind == "reminder" ? Icons.calendar-clock-32
             : c.kind == "briefing" ? Icons.weather-sunny-32
@@ -637,7 +637,7 @@ export component HomeNotice inherits SoundsNotice {
 // ---- The actions.
 
 export component HomeAssistantAction inherits BareButton {
-    icon: Icons.view-dashboard-48;
+    icon: Icons.home-assistant-48;
     label: AppState.t.ha-short;
     // Never dead: with Home Assistant away it opens its page, checking.
     clicked => {
@@ -654,25 +654,25 @@ export component TalkAction inherits PrimaryButton {
 }
 
 export component MoreAction inherits BareButton {
-    icon: Icons.dots-horizontal-48;
+    icon: Icons.view-grid-plus-outline-48;
     label: AppState.t.more;
     clicked => {
         AppState.page = "altro";
     }
 }
 
-// The same two without the big buttons (`Grid.bare`): beside the clock, on the character's side. To talk, a touch
-// on the character (pages/stage.slint).
+// The same two without the big buttons (`Grid.bare`): at the two sides of the clock. To talk, a touch on the
+// character (pages/stage.slint).
 
 export component HomeAssistantCorner inherits CornerButton {
-    icon: Layout.small ? Icons.view-dashboard-36 : Icons.view-dashboard-48;
+    icon: Layout.small ? Icons.home-assistant-36 : Icons.home-assistant-48;
     clicked => {
         AppState.home-assistant-clicked();
     }
 }
 
 export component MoreCorner inherits CornerButton {
-    icon: Layout.small ? Icons.dots-horizontal-36 : Icons.dots-horizontal-48;
+    icon: Layout.small ? Icons.view-grid-plus-outline-36 : Icons.view-grid-plus-outline-48;
     clicked => {
         AppState.page = "altro";
     }

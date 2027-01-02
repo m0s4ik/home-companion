@@ -1423,7 +1423,7 @@ fn the_small_homes_level() {
 }
 
 /// Without the big buttons (Settings → Screen → Home), on both layouts: a touch on the character talks, the other
-/// two are beside the clock, where the buttons were nothing is; the cards have the room.
+/// two are at the sides of the clock, where the buttons were nothing is; the cards have the room.
 #[test]
 fn the_home_without_its_buttons() {
     use crate::ui::sw;
@@ -1456,10 +1456,10 @@ fn the_home_without_its_buttons() {
         s.drag((125.0, 200.0), (125.0, 300.0));
         assert_eq!(asked_since(&asked), [""; 0]);
         // Over the clock, where the button was (the line under it is the weather's).
-        s.tap(872.0, 60.0);
-        s.tap(288.0, 40.0);
+        s.tap(740.0, 60.0);
+        s.tap(288.0, 60.0);
         assert_eq!(asked_since(&asked), ["ha"]);
-        s.tap(288.0, 120.0);
+        s.tap(904.0, 60.0);
         assert_eq!(s.ui.screen.get_page(), "altro");
         // On another page the character is only looked at.
         s.tap(125.0, 300.0);
@@ -1472,10 +1472,10 @@ fn the_home_without_its_buttons() {
         let asked = listen(w);
         tap_on(w, 212.0, 500.0);
         tap_on(w, 828.0, 750.0);
-        tap_on(w, 468.0, 76.0);
+        tap_on(w, 468.0, 145.0);
         assert_eq!(asked_since(&asked), ["talk", "ha"]);
         assert_eq!(ui.max_cards(), cards::MAX_CARDS + 1);
-        tap_on(w, 468.0, 172.0);
+        tap_on(w, 1188.0, 145.0);
         assert_eq!(w.get_page(), "altro");
         // The buttons again, at once.
         w.set_page("home");
