@@ -139,7 +139,14 @@ export component InfoCard inherits Card {
     }
 }
 
-// The buttons of a card, side by side from the right, all as wide: a word too long for its own is cut.
+// A button's word, only for its width.
+component Measure inherits Text {
+    visible: false;
+    font-weight: 500;
+}
+
+// The buttons of a card (three at most), side by side from the right, all as wide: a word too long for its
+// own is cut. In the small layout the words get smaller first, then each button a width of its own.
 // `asked`: the one touched keeps its colour, the others step back, until it is known what became of it.
 export component CardButtons inherits Rectangle {
     in property <[string]> labels;
@@ -147,10 +154,37 @@ export component CardButtons inherits Rectangle {
     callback clicked(int);
     property <length> gap: 12px;
     property <length> each: min(300px, (root.width - (root.labels.length - 1) * root.gap) / max(1, root.labels.length));
+    property <bool> close: Layout.small
+        && max(large-0.preferred-width, large-1.preferred-width, large-2.preferred-width) + 28px > root.each;
+    property <length> margin: root.close ? 8px : 14px;
+    property <length> text-size: Fit.text(root.close ? 20px : 24px);
+    // What each needs at the smaller size, and its part of the row by that.
+    property <length> need-0: root.labels.length > 0 ? max(64px, small-0.preferred-width + 17px) : 0px;
+    property <length> need-1: root.labels.length > 1 ? max(64px, small-1.preferred-width + 17px) : 0px;
+    property <length> need-2: root.labels.length > 2 ? max(64px, small-2.preferred-width + 17px) : 0px;
+    property <bool> shared: root.close && max(root.need-0, root.need-1, root.need-2) > root.each;
+    property <float> part: (root.width - (root.labels.length - 1) * root.gap)
+        / max(1px, root.need-0 + root.need-1 + root.need-2);
+    pure function wide(n: int) -> length {
+        return !root.shared ? root.each
+            : floor((n == 0 ? root.need-0 : n == 1 ? root.need-1 : root.need-2) * root.part / 1px) * 1px;
+    }
+    // From the right edge to the left one of the button.
+    pure function back(n: int) -> length {
+        return !root.shared ? (root.labels.length - n) * root.each + (root.labels.length - 1 - n) * root.gap
+            : root.wide(n) + (n < 1 && root.labels.length > 1 ? root.wide(1) + root.gap : 0px)
+                + (n < 2 && root.labels.length > 2 ? root.wide(2) + root.gap : 0px);
+    }
     height: 64px;
+    large-0 := Measure { text: root.labels[0]; font-size: Fit.text(24px); }
+    large-1 := Measure { text: root.labels[1]; font-size: Fit.text(24px); }
+    large-2 := Measure { text: root.labels[2]; font-size: Fit.text(24px); }
+    small-0 := Measure { text: root.labels[0]; font-size: Fit.text(20px); }
+    small-1 := Measure { text: root.labels[1]; font-size: Fit.text(20px); }
+    small-2 := Measure { text: root.labels[2]; font-size: Fit.text(20px); }
     for label[n] in root.labels: Rectangle {
-        x: root.width - (root.labels.length - n) * root.each - (root.labels.length - 1 - n) * root.gap;
-        width: root.each;
+        x: root.width - root.back(n);
+        width: root.wide(n);
         height: 64px;
         border-radius: self.height / 2;
         border-width: 2px;
@@ -165,11 +199,11 @@ export component CardButtons inherits Rectangle {
             }
         }
         Text {
-            x: 14px;
-            width: parent.width - 28px;
+            x: root.margin;
+            width: parent.width - 2 * root.margin;
             height: parent.height;
             text: label;
-            font-size: Fit.text(24px);
+            font-size: root.text-size;
             font-weight: 500;
             color: root.asked < 0 ? Theme.text : root.asked == n ? Theme.accent : Theme.text-3;
             horizontal-alignment: center;

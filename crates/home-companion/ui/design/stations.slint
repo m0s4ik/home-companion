@@ -48,6 +48,8 @@ export component StationCell inherits Rectangle {
     in property <string> detail;
     in property <bool> playing;
     in property <bool> add;
+    // In the small layout's column: the words of the place for one more may take a second line.
+    in property <bool> narrow;
     in property <length> pad: 12px;
     in property <length> badge: 64px;
     in property <length> name-size: 28px;
@@ -92,8 +94,7 @@ export component StationCell inherits Rectangle {
         font-weight: root.name-weight;
         color: root.name-color;
         vertical-alignment: center;
-        // (The words of the place for one more are longer than a name in some languages.)
-        wrap: root.add ? word-wrap : no-wrap;
+        wrap: root.add && root.narrow ? word-wrap : no-wrap;
         overflow: elide;
     }
     if !root.roomy && root.detail != "": Text {
@@ -111,7 +112,7 @@ export component StationCell inherits Rectangle {
     // Two lines of the name at most, one where the stacked tile has no room for the second; the
     // words in the middle of a row, at the bottom of a stacked tile.
     if root.roomy: Rectangle {
-        property <int> lines: root.stacked && root.height < 230px && !root.add ? 1 : 2;
+        property <int> lines: root.stacked && root.height < 230px && !(root.add && root.narrow) ? 1 : 2;
         // Stacked, the detail's line is kept when empty: the names side by side stand on one line.
         property <length> detail-height: root.detail != "" || root.stacked ? 30px : 0px;
         x: root.words-x;

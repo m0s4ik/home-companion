@@ -231,7 +231,7 @@ export component IntercomPage inherits Rectangle {
                     overflow: elide;
                 }
                 leave-key := IntercomKey {
-                    x: area.tall ? 12px : call-key.x - self.width - (area.close ? 4px : 8px);
+                    x: area.tall ? 12px : call-key.x - self.width - 8px;
                     y: area.tall ? parent.height - 64px - 8px : (parent.height - self.height) / 2;
                     width: area.tall ? (parent.width - 36px) / 2 : area.cols == 1 ? (root.narrow ? 64px : 180px) : area.close ? 56px : 60px;
                     height: min(64px, parent.height);
