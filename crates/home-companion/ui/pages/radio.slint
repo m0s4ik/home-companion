@@ -3,15 +3,19 @@
 
 // The radio and its stations.
 
-import { Feedback, Icon, PillButton } from "../design/buttons.slint";
+import { Feedback } from "../design/buttons.slint";
 import { Icons } from "../design/icons.slint";
-import { MusicBar, MusicOffPill } from "../design/levels.slint";
-import { Group, PageHeader, Row, ScrollFade, Separator } from "../design/page.slint";
-import { RadioTabs, StationCell, StationTile } from "../design/stations.slint";
+import { MusicBar } from "../design/levels.slint";
+import { Group, Row, ScrollFade, Separator } from "../design/page.slint";
+import { SoundsNotice, StationTile } from "../design/stations.slint";
 import { Fit, Grid, Theme } from "../design/tokens.slint";
+import {
+    AllStations, FavouriteCell, NewsHeader, NewsHint, NewsNow, NewsPill, NoStation, NoStationHelp, NowLine, NowName,
+    NowTile, OffTimer, OneMoreCell, RadioHeader, RadioWays, StationHeart, StationsChip, StationsHeader,
+    StationsOfflineHelp, StationsRetry, StationsSaid, ToSounds,
+} from "../parts/radio.slint";
 import { AppState } from "../state/app.slint";
 import { ControlState } from "../state/control.slint";
-import { MusicState } from "../state/music.slint";
 import { RadioState } from "../state/radio.slint";
 import { SoundsState } from "../state/sounds.slint";
 
@@ -20,131 +24,56 @@ import { SoundsState } from "../state/sounds.slint";
 // More's Music tile, the home's card and a tap on the widget land here (the Music page is
 // AirPlay's).
 export component RadioPage inherits Rectangle {
-    PageHeader {
+    RadioHeader {
         x: Grid.col-x;
         y: Grid.header-y;
-        title: AppState.t.radio;
-        clock: AppState.clock;
-        back => {
-            AppState.page = RadioState.radio-back;
-        }
     }
-    if RadioState.radio-offered && SoundsState.sounds-offered: RadioTabs {
-        sounds: false;
-        radio-label: AppState.t.radio;
-        sounds-label: AppState.t.sounds;
-        chosen => {
-            SoundsState.sounds-back = RadioState.radio-back;
-            AppState.page = "sounds";
-        }
-    }
+    if RadioState.radio-offered && SoundsState.sounds-offered: ToSounds { }
     if !RadioState.radio-empty: Rectangle {
-        StationTile {
+        property <length> words-x: Grid.col-x + 24px + 176px + 28px;
+        property <length> words-width: Grid.col-width - 48px - 176px - 28px;
+        NowTile {
             x: Grid.col-x + 24px;
             y: 116px;
             size: 176px;
-            initials: RadioState.radio-now.initials;
         }
-        Text {
-            x: Grid.col-x + 24px + 176px + 28px;
+        NowName {
+            x: parent.words-x;
             y: RadioState.radio-on ? 108px : 128px;
-            width: Grid.col-width - 48px - 176px - 28px;
-            text: RadioState.radio-now.name;
+            width: parent.words-width;
             font-size: Fit.text(48px);
-            color: Theme.text;
-            overflow: elide;
         }
-        Text {
-            x: Grid.col-x + 24px + 176px + 28px;
+        NowLine {
+            x: parent.words-x;
             y: RadioState.radio-on ? 166px : 190px;
-            width: Grid.col-width - 48px - 176px - 28px;
-            text: RadioState.radio-subtitle;
+            width: parent.words-width;
             font-size: Fit.text(28px);
-            color: RadioState.radio-state == "failed" ? Theme.danger : Theme.text-2;
-            overflow: elide;
         }
         Text {
-            x: Grid.col-x + 24px + 176px + 28px;
+            x: parent.words-x;
             y: RadioState.radio-on ? (RadioState.radio-subtitle != "" ? 204px : 172px) : 196px;
-            width: Grid.col-width - 48px - 176px - 28px;
+            width: parent.words-width;
             text: RadioState.radio-detail;
             font-size: Fit.text(20px);
             color: Theme.text-3;
             overflow: elide;
         }
-        // Off after a while, as on the Sounds page (the choice lit cancels it), and what is left.
-        if RadioState.radio-on: Rectangle {
-            x: Grid.col-x + 24px + 176px + 28px;
+        if RadioState.radio-on: OffTimer {
+            x: parent.words-x;
             y: 244px;
-            width: Grid.col-width - 48px - 176px - 28px;
-            height: 48px;
-            Icon {
-                x: 0;
-                y: 10px;
-                width: 28px;
-                height: 28px;
-                source: Icons.timer-28;
-                color: MusicState.music-timer > 0 ? Theme.accent : Theme.text-3;
-            }
-            for m[j] in [30, 60, 90]: timer-chip := Rectangle {
-                x: 40px + j * (64px + 8px);
-                width: 64px;
-                height: 48px;
-                border-radius: 24px;
-                background: MusicState.music-timer == m ? Theme.accent-deep
-                    : timer-touch.pressed ? Theme.line : Theme.surface-2;
-                border-width: MusicState.music-timer == m ? max(1px, 1phx) : 0px;
-                border-color: Theme.accent.with-alpha(0.35);
-                Text {
-                    width: parent.width;
-                    height: parent.height;
-                    text: m;
-                    font-family: "Inter Tnum";
-                    font-size: Fit.text(22px);
-                    color: MusicState.music-timer == m ? Theme.accent : Theme.text-2;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                timer-touch := TouchArea {
-                    clicked => {
-                        Feedback.tap();
-                        MusicState.music-timer-set(MusicState.music-timer == m ? 0 : m);
-                    }
-                }
-            }
-            if MusicState.music-timer == 0: Text {
-                x: 40px + 3 * 72px + 4px;
-                height: parent.height;
-                text: AppState.t.minutes;
-                font-size: Fit.text(20px);
-                color: Theme.text-3;
-                vertical-alignment: center;
-            }
-            if MusicState.music-timer > 0: MusicOffPill {
-                x: 40px + 3 * 72px + 4px;
-                text: MusicState.music-timer-text;
-                clicked => {
-                    MusicState.music-timer-set(0);
-                }
-            }
+            width: parent.words-width;
         }
     }
-    if RadioState.radio-empty: Text {
+    if RadioState.radio-empty: NoStation {
         x: Grid.col-x + 24px;
         y: 140px;
         width: Grid.col-width - 48px;
-        text: AppState.t.radio-none;
         font-size: Fit.text(34px);
-        color: Theme.text;
     }
-    if RadioState.radio-empty: Text {
+    if RadioState.radio-empty: NoStationHelp {
         x: Grid.col-x + 24px;
         y: 196px;
         width: Grid.col-width - 48px;
-        text: AppState.t.radio-none-text;
-        font-size: Fit.text(24px);
-        color: Theme.text-2;
-        wrap: word-wrap;
     }
     // The favourites' label and the way to every station.
     Text {
@@ -156,36 +85,10 @@ export component RadioPage inherits Rectangle {
         color: Theme.text-3;
         vertical-alignment: center;
     }
-    all-key := Rectangle {
+    AllStations {
         x: Grid.col-x + Grid.col-width - 24px - self.width + 12px;
         y: 306px;
-        width: all-text.preferred-width + 24px + 28px;
         height: 56px;
-        border-radius: 28px;
-        background: all-touch.pressed ? Theme.surface-2 : transparent;
-        all-text := Text {
-            x: 12px;
-            height: parent.height;
-            text: AppState.t.radio-all-stations;
-            font-size: Fit.text(22px);
-            color: Theme.text-2;
-            vertical-alignment: center;
-        }
-        Icon {
-            x: parent.width - 12px - 24px;
-            y: 16px;
-            width: 24px;
-            height: 24px;
-            source: Icons.chevron-right-28;
-            color: Theme.text-2;
-        }
-        all-touch := TouchArea {
-            clicked => {
-                Feedback.tap();
-                RadioState.stations-back = "radio";
-                AppState.page = "stations";
-            }
-        }
     }
     // The favourites, two a row, share the room down to the bar however few they are; an odd
     // one has the place for one more beside it, none leaves the whole row to it.
@@ -194,57 +97,30 @@ export component RadioPage inherits Rectangle {
         property <int> lines: max(1, ceil(self.n / 2));
         property <length> th: (self.height - (self.lines - 1) * 12px) / self.lines;
         property <length> tw: (self.width - 12px) / 2;
+        property <length> badge: self.lines > 2 ? 52px : 76px;
+        property <length> name-size: self.lines > 2 ? 24px : 28px;
         x: Grid.col-x + 24px;
         y: 356px;
         width: Grid.col-width - 48px;
         height: 276px;
-        for f[i] in RadioState.radio-favourites: StationCell {
+        for f[i] in RadioState.radio-favourites: FavouriteCell {
             x: mod(i, 2) * (favs.tw + 12px);
             y: floor(i / 2) * (favs.th + 12px);
             width: favs.tw;
             height: favs.th;
-            border-radius: 20px;
-            background: f.playing ? Theme.accent-deep : fav-touch.pressed ? Theme.surface-2 : Theme.surface;
-            border-width: max(1px, 1phx);
-            border-color: f.playing ? Theme.accent.with-alpha(0.35) : Theme.line;
             pad: 16px;
-            badge: favs.lines > 2 ? 52px : 76px;
-            name-weight: 500;
-            name-size: favs.lines > 2 ? 24px : 28px;
-            initials: f.initials;
-            name: f.name;
-            detail: f.detail;
-            playing: f.playing;
-            fav-touch := TouchArea {
-                clicked => {
-                    Feedback.tap();
-                    RadioState.radio-action("play", f.key);
-                }
-            }
+            badge: favs.badge;
+            name-size: favs.name-size;
+            station: f;
         }
-        if favs.n == 0 || mod(favs.n, 2) == 1: StationCell {
+        if favs.n == 0 || mod(favs.n, 2) == 1: OneMoreCell {
             x: favs.n == 0 ? 0px : favs.tw + 12px;
             y: (favs.lines - 1) * (favs.th + 12px);
             width: favs.n == 0 ? favs.width : favs.tw;
             height: favs.th;
-            border-radius: 20px;
-            background: more-touch.pressed ? Theme.surface-2 : transparent;
-            border-width: max(1px, 1phx);
-            border-color: Theme.line;
             pad: 16px;
-            badge: favs.lines > 2 ? 52px : 76px;
-            name-weight: 500;
-            name-size: favs.lines > 2 ? 24px : 28px;
-            add: true;
-            name: AppState.t.radio-add;
-            more-touch := TouchArea {
-                clicked => {
-                    Feedback.tap();
-                    RadioState.radio-action("add", "");
-                    RadioState.stations-back = "radio";
-                    AppState.page = "stations";
-                }
-            }
+            badge: favs.badge;
+            name-size: favs.name-size;
         }
     }
     if !RadioState.radio-empty: MusicBar {
@@ -278,23 +154,10 @@ export component RadioPage inherits Rectangle {
 
 // A short line over the page's bottom: what the radio refused.
 component RadioNotice inherits Rectangle {
-    if RadioState.radio-notice != "": Rectangle {
+    if RadioState.radio-notice != "": SoundsNotice {
         x: Grid.col-cx - self.width / 2;
         y: Grid.screen-height - 112px;
-        width: notice-text.preferred-width + 56px;
-        height: 64px;
-        border-radius: 32px;
-        background: Theme.surface-2;
-        border-width: max(1px, 1phx);
-        border-color: Theme.line;
-        notice-text := Text {
-            x: 28px;
-            height: parent.height;
-            text: RadioState.radio-notice;
-            font-size: Fit.text(22px);
-            color: Theme.text;
-            vertical-alignment: center;
-        }
+        text: RadioState.radio-notice;
     }
 }
 
@@ -302,14 +165,9 @@ component RadioNotice inherits Rectangle {
 // country, the genres; a tap plays a station, the heart keeps it. The rows scroll. Above them
 // the news: their source, and the way to their page.
 export component StationsPage inherits Rectangle {
-    PageHeader {
+    StationsHeader {
         x: Grid.col-x;
         y: Grid.header-y;
-        title: AppState.t.radio-stations;
-        clock: AppState.clock;
-        back => {
-            AppState.page = RadioState.stations-back;
-        }
     }
     // The chips, to the screen's edge, scrolled sideways.
     chips-flick := Flickable {
@@ -321,29 +179,11 @@ export component StationsPage inherits Rectangle {
         chips-row := HorizontalLayout {
             spacing: 12px;
             alignment: start;
-            for c[i] in RadioState.stations-chips: chip := Rectangle {
-                width: chip-text.preferred-width + 48px;
+            for c[i] in RadioState.stations-chips: StationsChip {
                 height: 52px;
                 y: 4px;
-                border-radius: 26px;
-                background: i == RadioState.stations-chosen ? Theme.accent-deep
-                    : chip-touch.pressed ? Theme.line : Theme.surface-2;
-                border-width: i == RadioState.stations-chosen ? max(1px, 1phx) : 0px;
-                border-color: Theme.accent.with-alpha(0.35);
-                chip-text := Text {
-                    x: 24px;
-                    height: parent.height;
-                    text: c;
-                    font-size: Fit.text(22px);
-                    color: i == RadioState.stations-chosen ? Theme.accent : Theme.text-2;
-                    vertical-alignment: center;
-                }
-                chip-touch := TouchArea {
-                    clicked => {
-                        Feedback.tap();
-                        RadioState.radio-action("chip", i);
-                    }
-                }
+                label: c;
+                index: i;
             }
         }
     }
@@ -359,43 +199,25 @@ export component StationsPage inherits Rectangle {
             label: AppState.t.news;
             value: RadioState.news-source != "" ? RadioState.news-source : AppState.t.news-choose;
             clicked => {
-                AppState.page = "news";
+                RadioWays.news();
             }
         }
     }
-    // What the list says when it has no rows.
-    property <string> said: RadioState.stations-state == "loading" ? AppState.t.radio-loading
-        : RadioState.stations-state == "empty" ? AppState.t.radio-empty
-        : RadioState.stations-state == "empty-favourites" ? AppState.t.radio-empty-favourites
-        : RadioState.stations-state == "offline" ? AppState.t.radio-offline
-        : RadioState.stations-state == "failed" ? AppState.t.radio-failed : "";
-    if self.said != "": Text {
+    if RadioWays.said != "": StationsSaid {
         x: Grid.col-x + 24px;
         y: 304px;
         width: Grid.col-width - 48px;
-        text: parent.said;
-        font-size: Fit.text(28px);
-        color: Theme.text-2;
-        wrap: word-wrap;
     }
-    if RadioState.stations-state == "offline" || RadioState.stations-state == "failed": Text {
+    if RadioWays.unreachable: StationsOfflineHelp {
         x: Grid.col-x + 24px;
         y: 352px;
         width: Grid.col-width - 48px;
-        text: AppState.t.radio-offline-text;
-        font-size: Fit.text(24px);
-        color: Theme.text-3;
-        wrap: word-wrap;
     }
-    if RadioState.stations-state == "offline" || RadioState.stations-state == "failed": PillButton {
+    if RadioWays.unreachable: StationsRetry {
         x: Grid.col-x + 24px;
         y: 408px;
         width: 220px;
-        label: AppState.t.radio-retry;
         primary: true;
-        clicked => {
-            RadioState.radio-action("retry", "");
-        }
     }
     if RadioState.stations-state == "ready": stations-flick := Flickable {
         x: Grid.col-x + 24px;
@@ -438,27 +260,12 @@ export component StationsPage inherits Rectangle {
                 color: Theme.text-3;
                 overflow: elide;
             }
-            heart := Rectangle {
+            StationHeart {
                 x: parent.width - 72px + 8px;
                 y: 10px;
                 width: 72px;
-                height: 72px;
-                border-radius: 36px;
-                background: heart-touch.pressed ? Theme.surface-2 : transparent;
-                Icon {
-                    x: 18px;
-                    y: 18px;
-                    width: 36px;
-                    height: 36px;
-                    source: r.favourite ? Icons.heart-36 : Icons.heart-plus-36;
-                    color: r.favourite ? Theme.accent : Theme.text-3;
-                }
-                heart-touch := TouchArea {
-                    clicked => {
-                        Feedback.tap();
-                        RadioState.radio-action("heart", i);
-                    }
-                }
+                station: r;
+                index: i;
             }
             Separator {
                 x: 0;
@@ -478,14 +285,9 @@ export component StationsPage inherits Rectangle {
 
 // News: where the spoken news come from, a tap picks; Listen plays the newest bulletin.
 export component NewsPage inherits Rectangle {
-    PageHeader {
+    NewsHeader {
         x: Grid.col-x;
         y: Grid.header-y;
-        title: AppState.t.news;
-        clock: AppState.clock;
-        back => {
-            AppState.page = "stations";
-        }
     }
     Flickable {
         x: Grid.col-x;
@@ -496,12 +298,7 @@ export component NewsPage inherits Rectangle {
         news-col := VerticalLayout {
             alignment: start;
             spacing: 16px;
-            Text {
-                text: AppState.t.news-hint;
-                font-size: Fit.text(20px);
-                color: Theme.text-3;
-                wrap: word-wrap;
-            }
+            NewsHint { }
             Group {
                 height: RadioState.news-rows.length * 76px;
                 for r[i] in RadioState.news-rows: Row {
@@ -525,26 +322,16 @@ export component NewsPage inherits Rectangle {
         width: Grid.col-width;
         more: news-col.preferred-height > Grid.page-height;
     }
-    if RadioState.news-source != "": listen := PillButton {
+    if RadioState.news-source != "": NewsPill {
         x: Grid.col-x + 24px;
         y: Grid.band-y + (Grid.slot-height - self.height) / 2;
         width: 220px;
-        label: RadioState.news-on ? AppState.t.news-stop : AppState.t.news-listen;
-        primary: !RadioState.news-on;
-        clicked => {
-            RadioState.radio-action(RadioState.news-on ? "stop" : "news", "");
-        }
     }
-    if RadioState.news-on: Text {
+    if RadioState.news-on: NewsNow {
         x: Grid.col-x + 24px + 220px + 24px;
         y: Grid.band-y;
         width: Grid.col-width - 48px - 220px - 24px;
         height: Grid.slot-height;
-        text: RadioState.news-line;
-        font-size: Fit.text(24px);
-        color: Theme.text-2;
-        vertical-alignment: center;
-        overflow: elide;
     }
     RadioNotice { }
 }

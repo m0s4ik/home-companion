@@ -343,3 +343,16 @@ fn the_stations_page() {
     l.choose(0, now);
     assert_eq!(l.station(0, &favs).unwrap().name, "Jazz 24");
 }
+
+#[test]
+fn the_longest_word_of_a_name() {
+    for (name, word) in [
+        ("The Smooth Hour", "Smooth"),
+        ("Deutschlandfunk Kultur", "Deutschlandfunk"),
+        ("Radio-Canada 1", "Canada"),
+        ("\u{6771}\u{4eac}FM Jazz", "Jazz"),
+        ("", ""),
+    ] {
+        assert_eq!(longest_word(name), word, "{name}");
+    }
+}

@@ -147,6 +147,7 @@ macro_rules! methods {
                 radio_retry,
                 news,
                 news_hint,
+                news_hint_more,
                 news_choose,
                 news_listen,
                 news_stop,
