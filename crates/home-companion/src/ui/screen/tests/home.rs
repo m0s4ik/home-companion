@@ -864,3 +864,449 @@ fn an_urgent_card_is_heard_at_night() {
         (vec![(true, true)], true)
     );
 }
+
+// ---- The small layout (960x480, ui/layouts/small/home.slint). Places in pixels of the panel.
+
+/// The contents' column and its first place under the date.
+const SMALL_X: f32 = 256.0;
+const SMALL_END: f32 = 800.0;
+const SMALL_CARDS: f32 = 176.0;
+
+/// What the screen asked for, in order: filled by the handlers a test puts in place of Rust's.
+type Told = Rc<RefCell<Vec<String>>>;
+
+fn asked_since(asked: &Told) -> Vec<String> {
+    std::mem::take(&mut asked.borrow_mut())
+}
+
+/// A finger from one place to another, on the small home.
+fn small_drag(s: &mut layout::Small, from: (f32, f32), to: (f32, f32)) {
+    use slint::LogicalPosition;
+    use slint::platform::{PointerEventButton, WindowEvent};
+    assert!(s.is_small());
+    let button = PointerEventButton::Left;
+    let at =
+        |f: f32| LogicalPosition::new(from.0 + (to.0 - from.0) * f, from.1 + (to.1 - from.1) * f);
+    let w = slint::ComponentHandle::window(&s.ui.screen);
+    w.dispatch_event(WindowEvent::PointerMoved { position: at(0.0) });
+    w.dispatch_event(WindowEvent::PointerPressed {
+        position: at(0.0),
+        button,
+    });
+    for i in 1..=8 {
+        let position = at(i as f32 / 8.0);
+        w.dispatch_event(WindowEvent::PointerMoved { position });
+    }
+    w.dispatch_event(WindowEvent::PointerReleased {
+        position: at(1.0),
+        button,
+    });
+    s.settle();
+}
+
+/// Each screen in a thread of its own: Slint has one platform a thread.
+fn apart(f: impl FnOnce() + Send + 'static) {
+    if let Err(e) = std::thread::spawn(f).join() {
+        std::panic::resume_unwind(e);
+    }
+}
+
+/// The top of the widget: under the cards.
+fn small_widget_top(s: &layout::Small) -> f32 {
+    SMALL_CARDS + s.ui.screen.home().get_cards_slots() as f32 * 100.0
+}
+
+#[test]
+fn the_small_homes_actions_and_weather() {
+    use crate::ui::sw;
+    use slint::ComponentHandle;
+    let mut s = headless_small("home");
+    assert!(s.is_small());
+    let asked = Told::default();
+    let app = s.ui.screen.global::<sw::AppState>();
+    let a = asked.clone();
+    app.on_talk_clicked(move || a.borrow_mut().push("talk".into()));
+    let a = asked.clone();
+    app.on_home_assistant_clicked(move || a.borrow_mut().push("ha".into()));
+    // Each at its disc, its label and the edges of its place.
+    for y in [10.0, 52.0, 120.0, 150.0] {
+        for x in [812.0, 872.0, 930.0] {
+            s.tap(x, y);
+            assert_eq!(asked_since(&asked), ["ha"], "{x}, {y}");
+            s.tap(x, 160.0 + y);
+            assert_eq!(asked_since(&asked), ["talk"], "{x}, {y}");
+        }
+    }
+    s.tap(872.0, 400.0);
+    assert_eq!(s.ui.screen.get_page(), "altro");
+    s.ui.screen.set_page("home");
+    s.settle();
+    assert!(s.ui.screen.home().get_weather_shown());
+    s.tap(600.0, 144.0);
+    assert_eq!(s.ui.screen.get_page(), "weather");
+    assert!(asked_since(&asked).is_empty());
+}
+
+#[test]
+fn the_small_homes_cards() {
+    use crate::ui::sw;
+    use slint::{ComponentHandle, Model};
+    let mut s = headless_small("cards");
+    let asked = Told::default();
+    let a = asked.clone();
+    let home = s.ui.screen.global::<sw::HomeState>();
+    home.on_message_ok(move |i| a.borrow_mut().push(format!("ok {i}")));
+    let music = s.ui.screen.global::<sw::MusicState>();
+    let a = asked.clone();
+    music.on_music_toggle(move || a.borrow_mut().push("toggle".into()));
+    let a = asked.clone();
+    music.on_music_next(move || a.borrow_mut().push("next".into()));
+    let cards: Vec<_> = s.ui.screen.home().get_cards().iter().collect();
+    assert_eq!(cards.len(), 3, "never a fourth here");
+    let mut seen = Vec::new();
+    for (i, c) in cards.iter().enumerate() {
+        let y = SMALL_CARDS + 100.0 * i as f32 + 44.0;
+        seen.push(c.kind.to_string());
+        match c.kind.as_str() {
+            "reminder" => {
+                s.tap(SMALL_END - 60.0, y);
+                assert_eq!(asked_since(&asked), [format!("ok {i}")]);
+            }
+            "music" => {
+                s.tap(SMALL_END - 136.0, y);
+                s.tap(SMALL_END - 48.0, y);
+                assert_eq!(asked_since(&asked), ["toggle", "next"]);
+            }
+            _ => {}
+        }
+        let page = match c.kind.as_str() {
+            "timer" => "timers",
+            "music" => "music",
+            _ => "reminders",
+        };
+        s.tap(SMALL_X + 120.0, y);
+        assert_eq!(s.ui.screen.get_page(), page);
+        s.ui.screen.set_page("home");
+        s.settle();
+        assert!(s.is_small());
+    }
+    seen.sort();
+    assert_eq!(seen, ["music", "reminder", "timer"]);
+}
+
+#[test]
+fn the_small_homes_tall_cards() {
+    use crate::ui::sw;
+    use slint::{ComponentHandle, Model};
+    let check = |state: &'static str| {
+        let mut s = headless_small(state);
+        let asked = Told::default();
+        let home = s.ui.screen.global::<sw::HomeState>();
+        let a = asked.clone();
+        home.on_card_action(move |i, n| a.borrow_mut().push(format!("{i} {n}")));
+        let a = asked.clone();
+        home.on_message_ok(move |i| a.borrow_mut().push(format!("ok {i}")));
+        let house = s.ui.screen.global::<sw::HouseCameraState>();
+        let a = asked.clone();
+        house.on_open(move |i| a.borrow_mut().push(format!("open {i}")));
+        let mut top = SMALL_CARDS;
+        let cards: Vec<_> = s.ui.screen.home().get_cards().iter().collect();
+        let i = cards.iter().position(|c| c.tall).expect("a tall card");
+        for c in &cards[..i] {
+            top += if c.tall { 200.0 } else { 100.0 };
+        }
+        let n = cards[i].buttons.row_count();
+        // The buttons are in the card's last 76 px, from its right edge, as wide as they can be up to 300.
+        let each = ((520.0 - 12.0 * (n.max(1) - 1) as f32) / n.max(1) as f32).min(300.0);
+        for b in 0..n {
+            let x = SMALL_END - 12.0 - (n - 1 - b) as f32 * (each + 12.0) - each / 2.0;
+            s.tap(x, top + 188.0 - 44.0);
+            assert_eq!(asked_since(&asked), [format!("{i} {b}")], "{state}");
+        }
+        if n == 0 {
+            s.tap(SMALL_END - 60.0, top + 188.0 - 44.0);
+            assert_eq!(asked_since(&asked), [format!("ok {i}")], "{state}");
+        }
+        if cards[i].camera {
+            s.tap(SMALL_X + 60.0, top + 50.0);
+            assert_eq!(asked_since(&asked), [format!("open {i}")], "{state}");
+        }
+    };
+    for state in ["home-card-buttons", "camera-card-buttons", "camera-card"] {
+        apart(move || check(state));
+    }
+}
+
+#[test]
+fn the_small_homes_widget_opens_its_pages() {
+    let pages = [
+        ("widget", "reminders"),
+        ("widget-line", "reminders"),
+        ("widget-weather", "weather"),
+        ("widget-weather-line", "weather"),
+        ("widget-quotes", "trends"),
+        ("widget-sensors", "trends"),
+        ("widget-cities", "city"),
+        ("widget-shopping", "shopping"),
+        ("widget-notes", "notes"),
+        ("widget-check", "to-check"),
+        ("widget-radio", "radio"),
+        ("widget-radio-empty", "stations"),
+        ("widget-sounds", "sounds"),
+    ];
+    let check = |state: &'static str, page: &'static str| {
+        let mut s = headless_small(state);
+        assert!(s.is_small(), "{state}");
+        let top = small_widget_top(&s);
+        // On its title (or its one line).
+        s.tap(SMALL_X + 110.0, top + 40.0);
+        assert_eq!(s.ui.screen.get_page(), page, "{state}");
+        s.ui.screen.set_page("home");
+        s.settle();
+        // A swipe across it turns it, and opens nothing.
+        small_drag(&mut s, (600.0, top + 30.0), (400.0, top + 30.0));
+        assert_eq!(s.ui.screen.get_page(), "home", "{state}");
+    };
+    for (state, page) in pages {
+        apart(move || check(state, page));
+    }
+}
+
+/// A picture of the home whose widget's keys only say what they ask.
+fn recorded(state: &str) -> (layout::Small, Told) {
+    use crate::ui::sw;
+    use slint::ComponentHandle;
+    let s = headless_small(state);
+    let asked = Told::default();
+    let a = asked.clone();
+    let radio = s.ui.screen.global::<sw::RadioState>();
+    radio.on_radio_action(move |w, k| a.borrow_mut().push(format!("{w} {k}")));
+    let a = asked.clone();
+    let sounds = s.ui.screen.global::<sw::SoundsState>();
+    sounds.on_sounds_action(move |w, k| a.borrow_mut().push(format!("{w} {k}")));
+    let a = asked.clone();
+    let rooms = s.ui.screen.global::<sw::IntercomState>();
+    rooms.on_intercom_action(move |w, k| a.borrow_mut().push(format!("{w} {k}")));
+    let a = asked.clone();
+    let control = s.ui.screen.global::<sw::ControlState>();
+    control.on_control_volume(move |v| a.borrow_mut().push(format!("volume {v}")));
+    (s, asked)
+}
+
+fn widget_keys(s: &layout::Small) -> Vec<String> {
+    use slint::Model;
+    let rows = s.ui.screen.home().get_widget_rows();
+    rows.iter().map(|r| r.key.to_string()).collect()
+}
+
+#[test]
+fn the_small_homes_widget_on_air() {
+    // The station on: its controls, two favourites, the volume.
+    let (mut s, asked) = recorded("widget-radio");
+    let (top, k) = (small_widget_top(&s), widget_keys(&s));
+    assert!(k.len() >= 2);
+    let v = s.ui.screen.control().get_volume();
+    let taps = [
+        (SMALL_END - 208.0, 124.0, "previous ".to_string()),
+        (SMALL_END - 132.0, 124.0, "toggle ".to_string()),
+        (SMALL_END - 56.0, 124.0, "next ".to_string()),
+        (SMALL_X + 100.0, 222.0, format!("play {}", k[0])),
+        (SMALL_X + 270.0, 222.0, format!("play {}", k[1])),
+        (SMALL_END - 128.0, 222.0, format!("volume {}", v - 5)),
+        (SMALL_END - 56.0, 222.0, format!("volume {}", v + 5)),
+    ];
+    for (x, y, what) in taps {
+        s.tap(x, top + y);
+        assert_eq!(asked_since(&asked), [what.as_str()], "{what}");
+        assert_eq!(s.ui.screen.get_page(), "home");
+    }
+}
+
+#[test]
+fn the_small_homes_widget_silent_radio() {
+    // Silent: a favourite.
+    let (mut s, asked) = recorded("widget-radio-idle");
+    let (top, k) = (small_widget_top(&s), widget_keys(&s));
+    s.tap(SMALL_X + 100.0, top + 100.0);
+    s.tap(SMALL_END - 100.0, top + 100.0);
+    assert_eq!(
+        asked_since(&asked),
+        [format!("play {}", k[0]), format!("play {}", k[1])]
+    );
+}
+
+#[test]
+fn the_small_homes_widget_sounds() {
+    // Four sounds, and no hidden one under a finger; all off.
+    let (mut s, asked) = recorded("widget-sounds");
+    let (top, k) = (small_widget_top(&s), widget_keys(&s));
+    for (n, k) in k.iter().take(4).enumerate() {
+        s.tap(SMALL_X + 24.0 + 127.0 * n as f32 + 57.0, top + 110.0);
+        assert_eq!(asked_since(&asked), [format!("toggle {k}")]);
+    }
+    s.tap(SMALL_END - 80.0, top + 244.0 - 16.0);
+    assert_eq!(asked_since(&asked), ["all-off "]);
+}
+
+#[test]
+fn the_small_homes_widget_rooms() {
+    // The rooms: everyone, and a room's two keys.
+    let (mut s, asked) = recorded("widget-intercom-two");
+    let (top, k) = (small_widget_top(&s), widget_keys(&s));
+    s.tap(SMALL_END - 140.0, top + 36.0);
+    assert_eq!(asked_since(&asked), ["all "]);
+    let bottom = top + 272.0 - 14.0 - 40.0;
+    for (n, k) in k.iter().enumerate() {
+        let x = SMALL_X + 16.0 + 262.0 * n as f32;
+        s.tap(x + 65.0, bottom);
+        s.tap(x + 185.0, bottom);
+        assert_eq!(
+            asked_since(&asked),
+            [format!("message {k}"), format!("call {k}")]
+        );
+    }
+}
+
+#[test]
+fn the_small_homes_tiles() {
+    use crate::ui::sw;
+    use slint::{ComponentHandle, Model};
+    let check = |state: &'static str| {
+        let mut s = headless_small(state);
+        let asked = Told::default();
+        let board = s.ui.screen.global::<sw::BoardState>();
+        let a = asked.clone();
+        board.on_board_tapped(move |w, id| a.borrow_mut().push(format!("{w} {id}")));
+        let top = small_widget_top(&s);
+        let tiles: Vec<_> = board.get_widget_tiles().iter().collect();
+        let mut tapped = 0;
+        for t in tiles.iter().filter(|t| t.tappable && t.kind == "button") {
+            let x = SMALL_X + t.x as f32 * 139.0 + 60.0;
+            s.tap(x, top + t.y as f32 * 142.0 + 44.0);
+            assert_eq!(asked_since(&asked), [format!("widget {}", t.id)], "{state}");
+            tapped += 1;
+        }
+        assert!(tapped > 0, "{state}");
+    };
+    for state in ["widget-custom", "widget-custom-line"] {
+        apart(move || check(state));
+    }
+}
+
+/// The board has the desk's layout only: it does not come in under the finger, 48 px open it at the lift.
+#[test]
+fn the_small_homes_edge_opens_the_board() {
+    let mut s = headless_small("home");
+    s.ui.show_demo_board(1);
+    s.settle();
+    assert!(s.ui.screen.board().get_board_handle());
+    small_drag(&mut s, (950.0, 240.0), (950.0, 240.0));
+    assert_eq!(s.ui.screen.get_page(), "home", "a tap");
+    small_drag(&mut s, (950.0, 240.0), (915.0, 240.0));
+    assert_eq!(s.ui.screen.get_page(), "home", "too short");
+    small_drag(&mut s, (950.0, 240.0), (880.0, 240.0));
+    assert_eq!(s.ui.screen.get_page(), "board");
+    assert!(!s.is_small());
+    s.ui.screen.set_page("home");
+    s.settle();
+    assert!(s.is_small());
+}
+
+/// The night, the start and the absence have the small layout too; what comes over the home that has none
+/// (the good morning's words) the desk's, until it closes.
+#[test]
+fn the_small_homes_other_faces() {
+    for state in ["night", "starting", "offline", "mic-off", "volume"] {
+        apart(move || assert!(headless_small(state).is_small(), "{state}"));
+    }
+    let mut s = headless_small("good-morning");
+    assert!(s.is_small());
+    s.tap(SMALL_X + 120.0, SMALL_CARDS + 44.0);
+    assert_eq!(s.ui.screen.get_dialog(), "briefing");
+    s.settle();
+    assert!(!s.is_small());
+    s.ui.screen.set_dialog("");
+    s.settle();
+    assert!(s.is_small());
+}
+
+/// The keys that have another place or size in the narrow column, one by one: (x from the column's left
+/// edge, y from the widget's top, what it asks, the page after it).
+#[test]
+fn the_small_homes_narrow_keys() {
+    type Key = (f32, f32, &'static str, &'static str);
+    let check = |state: &'static str, taps: &[Key]| {
+        let (mut s, asked) = recorded(state);
+        let top = small_widget_top(&s);
+        let first = widget_keys(&s)[0].clone();
+        for (x, y, what, page) in taps {
+            s.tap(SMALL_X + x, top + y);
+            let what = what.replace("{first}", &first);
+            assert_eq!(asked_since(&asked), [what.as_str()], "{state}: {what}");
+            assert_eq!(s.ui.screen.get_page(), *page, "{state}: {what}");
+        }
+    };
+    let keys: [(&'static str, &'static [Key]); 7] = [
+        (
+            "widget-intercom",
+            &[
+                (420.0, 104.0, "listen ", "home"),
+                (496.0, 104.0, "reply ", "home"),
+                (314.0, 201.0, "message {first}", "home"),
+                (438.0, 201.0, "call {first}", "home"),
+            ],
+        ),
+        (
+            "widget-intercom-many",
+            &[
+                (174.0, 170.0, "message {first}", "home"),
+                (234.0, 170.0, "call {first}", "home"),
+                (440.0, 36.0, "all ", "home"),
+            ],
+        ),
+        (
+            "widget-intercom-line",
+            &[
+                (424.0, 44.0, "listen ", "home"),
+                (496.0, 44.0, "reply ", "home"),
+            ],
+        ),
+        (
+            "widget-intercom-line-many",
+            &[(428.0, 44.0, "all ", "home")],
+        ),
+        (
+            "widget-radio-line",
+            &[
+                (424.0, 44.0, "toggle ", "home"),
+                (496.0, 44.0, "next ", "home"),
+            ],
+        ),
+        ("widget-radio-1", &[(270.0, 222.0, "add ", "stations")]),
+        ("widget-radio-idle-3", &[(444.0, 215.0, "add ", "stations")]),
+    ];
+    for (state, taps) in keys {
+        apart(move || check(state, taps));
+    }
+}
+
+/// A level's bar in the narrow tiles.
+#[test]
+fn the_small_homes_level() {
+    use crate::ui::sw;
+    use slint::{ComponentHandle, Model};
+    let mut s = headless_small("widget-custom");
+    let asked = Told::default();
+    let board = s.ui.screen.global::<sw::BoardState>();
+    let a = asked.clone();
+    board.on_board_level(move |w, id, v, done| {
+        a.borrow_mut().push(format!("{w} {id} {v} {done}"));
+    });
+    let top = small_widget_top(&s);
+    let tiles = board.get_widget_tiles();
+    let t = tiles.iter().find(|t| t.kind == "level").expect("a level");
+    // 150 of the 242 px of its bar.
+    let x = SMALL_X + t.x as f32 * 139.0 + 12.0 + 150.0;
+    s.tap(x, top + t.y as f32 * 142.0 + 130.0 - 38.0);
+    assert_eq!(asked_since(&asked), [format!("widget {} 62 true", t.id)]);
+}
