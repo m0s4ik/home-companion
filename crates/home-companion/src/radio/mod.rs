@@ -1741,7 +1741,10 @@ esac"#
             r.command(Command::PlayStation(st(1)));
             until("a station", || heard(&r).is_some());
             r.command(Command::News);
-            until("the news", || r.news_on());
+            // Told, not seen: here they last a few milliseconds.
+            until("the news", || {
+                (lock(&got).iter()).any(|e| matches!(e, Event::Status(Some(s)) if s.news))
+            });
             until("the station again", || heard(&r) == Some(st(1)));
             std::thread::sleep(std::time::Duration::from_millis(200));
             assert_eq!(heard(&r), Some(st(1)), "{tag}");
@@ -1829,7 +1832,14 @@ esac"#
         r.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
 
-        let (r, _audio, dir, _got) = radio_on("news-there", &news_curl(None));
+        // These do not end while they are looked at: the fake speaker takes a whole bulletin in
+        // a few milliseconds.
+        let tone = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/radio/tone.ogg");
+        let going_on = format!(
+            r"printf 'HTTP/1.1 200 OK\r\nContent-Type: audio/ogg\r\n\r\n'; cat '{0}' '{0}'; exec sleep 30",
+            tone.display()
+        );
+        let (r, _audio, dir, _got) = radio_on("news-there", &news_curl(Some(&going_on)));
         from_feed(&r, "https://news.example/feed");
         r.command(Command::News);
         until("the news", || {
