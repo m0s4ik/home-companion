@@ -15,9 +15,18 @@ export component HouseCameraFrame inherits Rectangle {
     in property <image> picture;
     in property <bool> shown;
     in property <string> note;
+    // Smaller than what Rust made the picture for.
+    in property <bool> reduced;
+    property <float> shape: root.picture.height > 0 ? root.picture.width / root.picture.height : 1;
     border-radius: 16px;
     background: Theme.surface-2;
-    if root.shown: Image {
+    if root.shown && root.reduced: Image {
+        width: Fit.snap(min(parent.width, parent.height * root.shape));
+        height: Fit.snap(min(parent.height, parent.width / root.shape));
+        source: Fit.shown(root.picture, self.width, self.height, 12px, false);
+        image-fit: fill;
+    }
+    if root.shown && !root.reduced: Image {
         width: Fit.snap(parent.width);
         height: Fit.snap(parent.height);
         source: root.picture;
@@ -59,13 +68,19 @@ export component HouseCameraCard inherits Card {
     callback action-clicked();
     callback button-clicked(int);
     height: 2 * Grid.card-height + Grid.card-gap;
-    property <length> words-x: 12px + root.frame-width + 20px;
+    // The small layout's column: no room for the buttons beside the picture. They go under it, and it is as
+    // small as that asks (a touch opens it whole).
+    property <bool> under: root.width < 640px && root.buttons.length > 0;
+    property <length> picture-height: root.under ? 88px : root.frame-height;
+    property <length> picture-width: root.under ? 156px : root.frame-width;
+    property <length> words-x: 12px + root.picture-width + 20px;
     property <length> words-width: root.width - self.words-x - 20px;
     HouseCameraFrame {
         x: 12px;
         y: 12px;
-        width: root.frame-width;
-        height: root.frame-height;
+        width: root.picture-width;
+        height: root.picture-height;
+        reduced: root.under;
         picture: root.picture;
         shown: root.shown;
     }
@@ -73,7 +88,7 @@ export component HouseCameraCard inherits Card {
         x: root.words-x;
         y: 12px;
         width: root.words-width;
-        height: min(self.preferred-height, 70px);
+        height: min(self.preferred-height, root.under ? 35px : 70px);
         text: root.title;
         font-size: Fit.text(28px);
         color: Theme.text;
@@ -84,7 +99,7 @@ export component HouseCameraCard inherits Card {
         x: root.words-x;
         y: title-text.y + title-text.height;
         width: root.words-width;
-        height: 112px - self.y;
+        height: (root.under ? 100px : 112px) - self.y;
         text: root.text;
         font-size: Fit.text(24px);
         color: Theme.text-2;
@@ -98,7 +113,7 @@ export component HouseCameraCard inherits Card {
         font-weight: 500;
     }
     if root.buttons.length > 0: CardButtons {
-        x: root.words-x;
+        x: root.under ? 12px : root.words-x;
         y: parent.height - 12px - self.height;
         width: root.width - self.x - 12px;
         labels: root.buttons;

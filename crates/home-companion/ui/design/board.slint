@@ -54,6 +54,8 @@ export component BoardTile inherits Rectangle {
     in property <bool> small: false;
     // The widget's one line: icon, name and value side by side.
     in property <bool> line: false;
+    // The widget's cells on the small layout (127 px wide).
+    property <bool> narrow: root.width < 150px * root.tile.w && (root.small || root.line);
     callback tapped();
     // Held still for half a second: its controls. That press taps nothing when it lifts.
     callback held();
@@ -74,8 +76,8 @@ export component BoardTile inherits Rectangle {
     property <bool> sensor: root.tile.kind == "sensor";
     // The gold ground of a thing that is on (a level's bar shows it instead).
     property <bool> gold: root.on && !root.level;
-    property <length> pad-x: root.small ? 18px : 20px;
-    property <length> pad-y: root.small ? 14px : 18px;
+    property <length> pad-x: root.narrow ? 12px : root.small ? 18px : 20px;
+    property <length> pad-y: root.narrow ? 10px : root.small ? 14px : 18px;
     property <color> icon-color: root.gone ? #4a4740 : root.pending || root.gold ? Theme.accent : Theme.text-2;
     property <color> name-color: root.gone ? Theme.text-3 : Theme.text;
     property <color> status-color: root.gone ? Theme.night : root.failed ? Theme.danger
@@ -155,7 +157,43 @@ export component BoardTile inherits Rectangle {
     }
 
     // ---- One line (the widget with one free slot).
-    if root.line: Rectangle {
+    if root.line && root.narrow: Rectangle {
+        TileGlyph {
+            x: root.pad-x;
+            y: 12px;
+            width: 28px;
+            height: 28px;
+            data: root.tile.icon;
+            color: root.icon-color;
+            opacity: root.icon-alpha;
+        }
+        Text {
+            x: root.pad-x + 28px + 8px;
+            y: 12px;
+            width: parent.width - self.x - root.pad-x;
+            height: 28px;
+            text: root.tile.value != "" ? root.tile.value : root.tile.status;
+            font-family: root.tile.value != "" ? "Inter Tnum" : "";
+            font-size: Fit.text(18px);
+            color: root.status-color;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            x: root.pad-x;
+            y: 48px;
+            width: parent.width - 2 * root.pad-x;
+            height: 28px;
+            text: root.tile.name;
+            font-size: Fit.text(20px);
+            font-weight: 500;
+            color: root.name-color;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    if root.line && !root.narrow: Rectangle {
         TileGlyph {
             x: 18px;
             y: (parent.height - self.height) / 2;
@@ -191,7 +229,7 @@ export component BoardTile inherits Rectangle {
         TileGlyph {
             x: root.pad-x;
             y: root.pad-y;
-            width: root.small ? 36px : 40px;
+            width: root.narrow ? 32px : root.small ? 36px : 40px;
             height: self.width;
             data: root.tile.icon;
             color: root.icon-color;
@@ -204,9 +242,11 @@ export component BoardTile inherits Rectangle {
             height: self.preferred-height;
             Text {
                 text: root.tile.name;
-                font-size: Fit.text(root.small ? 22px : 24px);
+                font-size: Fit.text(root.narrow ? 20px : root.small ? 22px : 24px);
                 font-weight: 500;
                 color: root.name-color;
+                wrap: root.narrow ? word-wrap : no-wrap;
+                max-height: root.narrow ? 50px : 100px;
                 overflow: elide;
             }
             if root.tile.status != "": Text {
@@ -307,7 +347,7 @@ export component BoardTile inherits Rectangle {
         if !wide.tall: Text {
             x: root.pad-x;
             y: parent.height - root.pad-y - self.height;
-            width: root.tile.curve != "" ? parent.width - 2 * root.pad-x - (root.tile.w > 2 ? 440px : 150px) - 12px
+            width: root.tile.curve != "" && !root.narrow ? parent.width - 2 * root.pad-x - (root.tile.w > 2 ? 440px : 150px) - 12px
                 : parent.width - 2 * root.pad-x;
             height: root.small ? 44px : 52px;
             text: root.tile.value;
@@ -317,7 +357,7 @@ export component BoardTile inherits Rectangle {
             vertical-alignment: bottom;
             overflow: elide;
         }
-        if !wide.tall && root.tile.curve != "": Path {
+        if !wide.tall && !root.narrow && root.tile.curve != "": Path {
             x: parent.width - 20px - self.width;
             y: parent.height - 22px - self.height;
             width: root.tile.w > 2 ? 440px : 150px;
@@ -337,7 +377,7 @@ export component BoardTile inherits Rectangle {
             height: 100px;
             text: root.tile.value;
             font-family: "Inter Tnum";
-            font-size: Fit.text(96px);
+            font-size: Fit.text(root.narrow ? 72px : 96px);
             font-weight: 300;
             letter-spacing: -2px;
             color: root.name-color;

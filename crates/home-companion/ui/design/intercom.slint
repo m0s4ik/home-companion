@@ -61,6 +61,8 @@ export component IntercomPage inherits Rectangle {
     in property <string> reply;
     callback action(string, string);
     callback swiped(int);
+    // The small layout's column (544 px): what was drawn for 760 and more steps back.
+    property <bool> narrow: root.width < 640px;
     property <bool> alone: root.rows.length == 1 && root.rows[0].note == "alone";
     // The height that gives every room a tile with its keys and their words (the widget's own
     // full size at least): the screen's page, which scrolls.
@@ -103,7 +105,7 @@ export component IntercomPage inherits Rectangle {
             visible: !root.alone;
             x: parent.width - self.width - 16px;
             y: 6px;
-            width: root.title != "" ? 300px : parent.width - 32px;
+            width: root.title == "" ? parent.width - 32px : root.narrow ? 208px : 300px;
             height: 60px;
             face: 48px;
             icon: Icons.account-group-28;
@@ -146,7 +148,7 @@ export component IntercomPage inherits Rectangle {
             height: 64px;
             reply-key := IntercomKey {
                 x: parent.width - self.width;
-                width: 180px;
+                width: root.narrow ? 64px : 180px;
                 height: 64px;
                 icon: Icons.microphone-28;
                 text: root.reply;
@@ -160,7 +162,7 @@ export component IntercomPage inherits Rectangle {
             listen-key := IntercomKey {
                 visible: root.last.trend > 0;
                 x: reply-key.x - self.width - 12px;
-                width: root.last.trend > 0 ? 180px : 0px;
+                width: root.last.trend <= 0 ? 0px : root.narrow ? 64px : 180px;
                 height: 64px;
                 gold: root.last.note == "new";
                 icon: Icons.play-28;
@@ -202,32 +204,36 @@ export component IntercomPage inherits Rectangle {
             property <int> lines: max(1, ceil(root.rows.length / self.cols));
             property <length> room: root.height - self.top - 14px;
             property <length> gap: self.lines > 2 ? 6px : 10px;
+            property <length> edge: root.narrow ? 12px : 16px;
+            property <length> between: root.narrow ? 8px : 12px;
+            // Narrow, two a row: the keys a little smaller, the names too, which are then whole.
+            property <bool> close: root.narrow && !self.tall && self.cols == 2;
             property <length> th: (self.room - (self.lines - 1) * self.gap) / self.lines;
-            property <length> tw: (root.width - 32px - (self.cols - 1) * 12px) / self.cols;
+            property <length> tw: (root.width - 2 * self.edge - (self.cols - 1) * self.between) / self.cols;
             // The name above two wide keys, where the tile is tall enough; else beside them.
             property <bool> tall: self.th >= 126px;
             for r[i] in root.rows: Rectangle {
-                x: 16px + mod(i, area.cols) * (area.tw + 12px);
+                x: area.edge + mod(i, area.cols) * (area.tw + area.between);
                 y: area.top + floor(i / area.cols) * (area.th + area.gap);
                 width: area.tw;
                 height: area.th;
                 border-radius: 16px;
                 background: Theme.surface-2;
                 Text {
-                    x: 20px;
+                    x: area.close ? 12px : 20px;
                     y: area.tall ? 6px : 0px;
-                    width: area.tall ? parent.width - 40px : leave-key.x - 28px;
+                    width: area.tall ? parent.width - 40px : area.close ? leave-key.x - 16px : leave-key.x - 28px;
                     height: area.tall ? parent.height - 64px - 18px : parent.height;
                     text: r.text;
-                    font-size: Fit.text(area.tall ? 30px : 24px);
+                    font-size: Fit.text(area.tall ? 30px : area.close ? 20px : 24px);
                     color: Theme.text;
                     vertical-alignment: center;
                     overflow: elide;
                 }
                 leave-key := IntercomKey {
-                    x: area.tall ? 12px : call-key.x - self.width - 8px;
+                    x: area.tall ? 12px : call-key.x - self.width - (area.close ? 4px : 8px);
                     y: area.tall ? parent.height - 64px - 8px : (parent.height - self.height) / 2;
-                    width: area.tall ? (parent.width - 36px) / 2 : area.cols == 1 ? 180px : 60px;
+                    width: area.tall ? (parent.width - 36px) / 2 : area.cols == 1 ? (root.narrow ? 64px : 180px) : area.close ? 56px : 60px;
                     height: min(64px, parent.height);
                     face: min(52px, area.th - 6px);
                     icon: Icons.microphone-28;
@@ -240,9 +246,9 @@ export component IntercomPage inherits Rectangle {
                     }
                 }
                 call-key := IntercomKey {
-                    x: parent.width - self.width - (area.tall ? 12px : 10px);
+                    x: parent.width - self.width - (area.tall ? 12px : area.close ? 6px : 10px);
                     y: leave-key.y;
-                    width: leave-key.width;
+                    width: root.narrow && !area.tall && area.cols == 1 ? 168px : leave-key.width;
                     height: leave-key.height;
                     face: leave-key.face;
                     gold: true;
@@ -317,7 +323,7 @@ export component IntercomPage inherits Rectangle {
             visible: !root.alone || parent.message;
             x: parent.width - self.width - 16px;
             y: 12px;
-            width: parent.many ? 260px : 64px;
+            width: parent.many ? (root.narrow ? 200px : 260px) : 64px;
             height: 64px;
             icon: parent.message ? Icons.microphone-28 : parent.room ? Icons.phone-28 : Icons.account-group-28;
             gold: parent.room;

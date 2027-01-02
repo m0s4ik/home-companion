@@ -7,7 +7,7 @@
 //! the browser panel can draw its preview from the same values.
 
 use super::icons::Icons;
-use crate::ui::fit::layout_width;
+use crate::ui::fit::{column_width, layout_width};
 
 use super::{TileKind, TileState, TileView};
 
@@ -49,7 +49,7 @@ pub fn page() -> Cells {
 /// The custom widget's on this screen: four across the desk column (WidgetPanel's `cell-width`).
 pub fn widget() -> Cells {
     Cells {
-        width: ((layout_width() - 472.0 - 36.0) / 4.0).floor(),
+        width: ((column_width() - 36.0) / 4.0).floor(),
         ..WIDGET
     }
 }

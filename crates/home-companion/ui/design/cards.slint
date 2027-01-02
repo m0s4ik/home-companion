@@ -5,7 +5,7 @@
 
 import { Disc, Feedback, GlyphButton, Icon, PillButton, RingButton } from "buttons.slint";
 import { Icons } from "icons.slint";
-import { Fit, Grid, Theme } from "tokens.slint";
+import { Fit, Grid, Layout, Theme } from "tokens.slint";
 
 // The ring of a running timer: it empties clockwise from 12 o'clock (one short path, redrawn
 // once a second), the timer glyph inside. 48 px.
@@ -59,11 +59,17 @@ export component Card inherits Rectangle {
 export component CardText inherits Rectangle {
     in property <string> title;
     in property <string> detail;
+    // The small layout: a title that would be cut is smaller instead.
+    title-measure := Text {
+        visible: false;
+        text: root.title;
+        font-size: Fit.text(28px);
+    }
     Text {
         y: root.detail == "" ? (parent.height - self.height) / 2 : 10px;
         width: parent.width;
         text: root.title;
-        font-size: Fit.text(28px);
+        font-size: Fit.text(Layout.small && title-measure.preferred-width > root.width ? 24px : 28px);
         color: Theme.text;
         overflow: elide;
     }
